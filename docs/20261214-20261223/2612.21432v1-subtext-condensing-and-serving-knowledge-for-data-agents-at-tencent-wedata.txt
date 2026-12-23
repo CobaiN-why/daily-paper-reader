@@ -1,0 +1,983 @@
+Title: Subtext: Condensing and Serving Knowledge for Data Agents at Tencent WeData
+
+URL Source: https://arxiv.org/pdf/2612.21432v1
+
+Published Time: Wed, 16 Dec 2026 18:26:39 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# Subtext: Condensing and Serving Knowledge for Data Agents at Tencent WeData 
+
+# Yuxiang Wang ∗, Haonan Wang †, Haozhe Feng †, Danqing Huang †, Chen Hou †, Huawei Zheng †,Sen Yang †, Yuhui Zhang †, Xuan Yi †, Chao Hu †, Xinxun Zhang ∗, Xiaokai Zhou ∗, Haowei Han ∗,Xintong Hu ∗, Peng Chen †, Jie Jiang †, Bin Cui ‡, Xiao Yan ∗, Jiawei Jiang ∗
+
+> ∗
+
+Wuhan University †Tencent Inc. ‡Peking University 
+
+> ∗
+
+{nai.yxwang,xxzhangstu,xiaokaizhou,haowei.han,xintong.hu,yanxiaosunny,jiawei.jiang}@whu.edu.cn 
+
+> †
+
+{nanthanwang,aidenhzfeng,daisyqhuang,rickhou,huaweizheng,thinkeryang,yukiyhzhang,xenayi, chaoohu,pengchen,zeus}@tencent.com ‡bin.cui@pku.edu.cn 
+
+## Abstract 
+
+At Tencent, we deploy data agents that use large language models (LLMs) to interpret natural language queries, autonomously re-trieve, analyze, and process data in the enterprise data warehouse, and directly generate business insights. However, enterprise data rarely makes explicit the business semantics and metric conven-tions required for an LLM to map an underspecified query to the appropriate tables, columns, and computation logics. We present Subtext, an AI-native knowledge base for data agents that or-ganizes enterprise data knowledge into a progressive four-layer structure comprising table-level augmented metadata, column-level augmented metadata, profiling data, and lineage data. To construct the augmented metadata for tables and columns, Subtext synthe-sizes business semantics from ad hoc SQL queries through a Map-Reduce pipeline. We construct profiling data by inferring semantic types and statistically characterizing column values, thereby en-abling agents to formulate executable predicates and identify valid operations. We extract lineage data from production SQL queries by combining abstract syntax tree analysis with LLM-based reasoning. We further distill three insights from industrial practice: knowl-edge should align with each stage of the workflow, retain only decision relevant content, and be represented as concise semantic text suitable for LLM reasoning. To update knowledge efficiently at warehouse scale, Subtext adopts selective recomputation, which consolidates recurring evidence into classes and triggers record refreshes as these classes evolve. Subtext improves execution ac-curacy for every evaluated agent, with average relative gains of 60.58% and 52.08% across three baselines on WeSQL and Spider 2.0 Lite. In production, Subtext has operated continuously for 18 months and enriched 8.7 million tables. 
+
+## Keywords 
+
+Data mining, data agent, large language model 
+
+## 1 Introduction 
+
+Enterprise data warehouses underpin data-driven decision making in large organizations [9]. At Tencent, the WeData platform man-ages a data warehouse of 14.3 million tables and serves nearly ten thousand internal users, who collectively issue an average of 212 thousand ad hoc queries per day. Answering each query typically follows the same workflow. Users first locate the tables and columns relevant to the question, then write SQL to retrieve and process the data, and finally analyze the results to derive insights that in-form business decisions [6, 11, 25]. At this scale, data discovery and SQL development often consume the vast majority of human effort, leaving limited capacity for the result analysis and decision-making activities that ultimately create business value. To reduce this burden, we build a data agent on WeData lever-aging LLMs to understand natural language questions and au-tonomously carry out this workflow, from data discovery and SQL generation to result analysis. However, our deployment shows that, beyond the capability of the underlying LLM, enterprise knowl-edge plays an even more critical role. Consider the question “ What was the 7-day retention rate of new users acquired through the mini-program channel in June 2026? ” Although clear to users, answering this question requires domain knowledge absent from the text. First, the agent must identify the user registration table among hundreds of candidates with similar names, yet table comments are often missing or misleading. Second, it must understand value storage. While the query specifies June 2026, the partition column ds stores dates as strings like 20260601 , causing standard date filters to ex-ecute successfully yet return no rows. Third, it must apply the business definitions of new users and retention rates, which remain undocumented and implicit in historical SQL queries. Motivated by the importance of data knowledge, we build a knowledge base to guide our data agent. However, constructing, consuming, and maintaining such knowledge in practice poses three challenges, as illustrated on WeData in Figure 1. 
+
+• Latent business semantics. The business semantics required to answer user questions are rarely recorded explicitly in the warehouse. As shown in Figure 1(a), comments are missing for the majority of both tables and columns on WeData. Many of the remaining comments are automatically generated at table creation, typically derived from field names or DDL templates and thus carrying little business meaning, whereas manually annotated comments account for only a small minority. As a result, existing metadata alone is insufficient for an LLM to map user questions onto the relevant tables and columns, leaving a semantic gap between user questions and the warehouse. 
+
+• Complex knowledge context. Intuitively, providing more knowl-edge should help a data agent better understand the warehouse. However, we observe the opposite when the supplied context con-tains more information than is needed for the current decision. As shown in Figure 1(b), supplementing raw schemas with aug-mented metadata substantially improves recall in schema link-ing (i.e., mapping user queries to relevant tables and columns),                  
+
+> 1arXiv:2612.21432v1 [cs.AI] 14 Dec 2026 Wang et al. 025 50 75 100
+> Share of comments (%)
+> Table Column
+> 61.3 23.7 15.0 66.6 21.6 11.8
+> Missing Auto-gen. Manual Schema +Meta +Prof. +Lin. All
+> Knowledge in context
+> 0.80 0.84 0.88
+> Recall
+> Day Week Month
+> Time window
+> 010 20 30
+> Tables (%)  SQL change Schema change
+> (a) Comment coverage (b) Context volume (c) Asset change rate
+
+Figure 1: Empirical manifestations of three challenges of data agents on WeData. (a) Most tables and columns lack comments. (b) Field-level schema linking recall peaks after adding augmented metadata (+Meta) and drops as profiling (+Prof.), lineage (+Lin.), and all knowledge (All) are added. (c) Up to 28% of tables change their production SQL queries within a month. 
+
+whereas further additions of profiling and lineage data progres-sively diminish this improvement. Although accurate, these ad-ditional details are irrelevant to identifying the target tables and columns and distract the LLM from the user question. 
+
+• Frequent knowledge updates. Enterprise data warehouses evolve continuously, so the knowledge derived from them be-comes outdated over time and requires frequent updates. As shown in Figure 1(c), thousands of tables in WeData undergo schema changes each week, and the production SQL associated with more than ten thousand tables is modified, with each change potentially invalidating the corresponding knowledge. Such stale knowledge is not merely unhelpful but can be harmful. Because the agent relies on the knowledge base, outdated semantics or metric definitions can lead it to generate SQL that executes suc-cessfully but returns incorrect answers. These challenges hinder the practical deployment of data agents, which leads us to ask here: 
+
+How can we construct, consume, and maintain the knowledge that data agents need to understand en-terprise data warehouses reliably? 
+
+To answer the question, we propose Subtext, an AI-native knowledge base for data agents. We introduce three dedicated tech-niques that address the corresponding challenges across knowledge construction , knowledge consumption , and knowledge maintenance :
+
+❶ Knowledge construction. We bridge the semantic gap with four types of knowledge. Table and column augmented metadata captures business semantics for data retrieval and is synthesized from ad hoc SQL by a Map-Reduce pipeline, which extracts local semantics from individual queries and reconciles them across queries. Profiling data captures value formats and constraints for writing executable queries and is derived from sampled values through semantic type inference and type-specific statistics. Lin-eage data captures the transformation logic between upstream and downstream tables and is extracted from production SQL by an AST LLM architecture that constrains LLM reasoning to a verified abstract syntax tree. 
+
+❷ Knowledge consumption. We design a progressive knowledge disclosure strategy grounded in an empirical analysis of how each type of knowledge supports workflow stages of the data agent (i.e., schema linking, SQL generation and Python analysis). Our analysis shows that effective knowledge consumption requires routing knowledge according to the workflow stage, selecting decision relevant content for each stage, and converting the payload into compact semantic text for LLM reasoning. 
+
+❸ Knowledge maintenance. We observe that warehouse activity produces large volumes of recurring evidence, while knowledge construction requires recomputing a record from its supporting evidence. We propose selective recomputation, which organizes SQL workloads and profiled values into evidence classes and triggers record refreshes on class changes and schema events. We evaluate Subtext through paired comparisons between our data agent LangData and three baselines on our internally con-structed WeSQL benchmark and Spider 2.0 Lite. Subtext outper-forms all baselines, yielding average relative gains in execution accuracy of 60.58% and 52.08% across the baselines on the two benchmarks, respectively. Ablation studies show that Map Reduce metadata synthesis and AST LLM lineage extraction outperform direct synthesis, and that profiling data improves accuracy while cutting runtime tool calls and tokens. Error analysis shows that incorrect knowledge records account for only 4.96% of failures, with most remaining failures arising in agent-side reasoning. In production, Subtext materializes augmented metadata for 8.7 mil-lion tables on a platform containing 14.3 million tables and 130 million fields. The primary contributions are as follows: 
+
+• We identify three challenges in constructing, consuming, and maintaining the knowledge that data agents need on enterprise data warehouses: latent business semantics, complex knowledge context, and frequent knowledge updates. 
+
+• To address these challenges, we propose Subtext, a knowledge base for data agents that constructs four types of knowledge: table augmented metadata, column augmented metadata, pro-filing data, and lineage data. Subtext supplies this knowledge to the agent through progressive disclosure, continuously moni-tors changes in its supporting evidence, and refreshes affected records through selective recomputation. 
+
+• We evaluate Subtext on the internal WeSQL dataset and the public Spider 2.0 Lite benchmark, where it improves retrieval recall and execution accuracy across all baselines. In production, Subtext has served the data agent on WeData for 18 months and enriched 8.7 million tables. 
+
+> 2Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData Deeper knowledge Higher cost
+> DATA FOUNDATION
+> Progressive grounding pipeline
+
+Database 
+
+> schemas + SQL workloads
+
+Knowledge Base 
+
+> four progressive knowledge layers
+
+Data Agent 
+
+> query to validated answer
+
+Knowledge Base - progressive knowledge, from breadth to depth Data Agent - stage-specific knowledge use 
+
+1. Table Augmented Metadata 
+
+> business entity, row granularity, use cases
+
+2. Column Augmented Metadata 
+
+> business meaning, dimension/measure, join keys
+
+3. Profiling Data 
+
+> semantic type, value ranges/enums, samples
+
+4. Lineage Data     
+
+> source paths, joins/filters, metric expressions
+> Broad coverage Lower cost
+> Schema Linking SQL Generation Python Analysis
+> related tables LLM-based filter candidate tables
+> candidate tables + profile SQL generation
+> SELECT dt, dau FROM fact_user WHERE country_code IN ... AND ...
+> executable SQL
+> import pandas as pd df = pd.read_csv(...) df = df.dropna() df.to_csv(...)
+> csv files + python code execute + rewrite final result
+
+Figure 2: Overview of the Subtext framework featuring the progressive knowledge base and the LangData data agent. 
+
+• We summarize three lessons from operating Subtext. Knowl-edge coverage should follow query demand rather than ware-house size. A stronger constructor model matters most for meta-data and adds no online latency. Maintenance should follow shifts in supporting evidence rather than raw warehouse activity. 
+
+## 2 Preliminaries 
+
+In Tencent, WeData serves as the company-wide platform for big data development and governance. Over years of operation, it has accumulated a data warehouse comprising 14.3 million tables, sup-ported by about 520 thousand production SQL queries scheduled daily. This warehouse serves nearly ten thousand internal users across business units, who collectively issue an average of 212 thou-sand ad hoc queries per day. As a result, much of their effort is spent locating data and writing SQL rather than analyzing results. What these users ultimately need is the answer to an analytical question, which they naturally express in natural language. To relieve them of the intermediate data work, we design LangData, a data agent that takes such a question, autonomously retrieves and analyzes the relevant data, and returns the answer. Answering such a question correctly depends on knowledge about the tables, values, and business conventions behind the data. 
+
+Raw data sources. The knowledge required to answer such ques-tions accurately is not directly available. Instead, relevant evidence is distributed across the raw data sources accumulated by WeData during daily operations. We construct Subtext from the following three categories of raw data sources. 
+
+• Raw metadata. Each table has a schema that specifies the ta-ble name, column names, and column types. Some tables and columns include comments provided by data owners, whereas the comments for many others are missing or automatically gen-erated. Raw metadata therefore provides structural evidence but offers only limited semantic information. 
+
+• Production SQL. Production SQL is executed periodically by the scheduling system to generate tables. In addition to the trans-formation logic, it is often accompanied by job descriptions and developer comments that explain the purpose of each processing step. Production SQL provides the primary evidence for data lineage and the semantics of derived columns. 
+
+• Ad hoc SQL. Ad hoc SQL consists of exploratory queries sub-mitted by data analysts. Some of these queries include code comments that explain filtering criteria or metric definitions. These queries reveal observed usage patterns, such as associa-tions between columns and join conditions, thereby providing behavioral evidence about business semantics. 
+
+Problem formulation. To describe knowledge construction pre-cisely, we formalize these raw data sources as follows. Let T =
+
+{𝑡 1, 𝑡 2, . . . , 𝑡 𝑁 } denote the set of tables on the platform. For each table 𝑡 𝑖 , let C𝑖 denote its columns and let 𝑠 𝑖 denote its schema con-text, comprising the table name, column names, data types, and raw comments. Each table is further associated with a set of production SQL queries P𝑖 , a set of ad hoc SQL queries Q𝑖 . Because a query that executes successfully may still produce a wrong result, we evaluate data agents by end-to-end execution accuracy, defined as the fraction of questions for which the final answer returned to the user is correct. Given these raw data sources, the goal of Subtext is to improve this execution accuracy by constructing and maintaining knowledge records as the underlying evidence evolves. 
+
+## 3 Subtext Overview 
+
+Figure 2 shows the architecture of overall system, which pairs our data agent LangData with Subtext as its knowledge foundation. 
+
+Data agent. LangData includes the following three stages: 
+
+• Schema linking. For each request, the metadata search service of WeData returns a pool of a few hundred candidate tables, over which this module performs schema linking in two steps, namely coarse-grained recall and fine-grained pruning. The recall step retains the candidates that are potentially relevant to the query, and the pruning step identifies the minimal subset of tables sufficient to answer the query. 
+
+• SQL generation. After schema linking identifies the required ta-bles, the agent generates SQL queries to retrieve the data needed to fulfill the request. Rather than encoding the entire analysis 
+
+> 3Wang et al.
+
+Map Stage Reduce Stage Ad hoc Queries 𝑄 !
+
+Augmented Metadata     
+
+> Table Metadata 𝑞 "
+> :Local Descriptions
+> 𝐷 !
+> 𝑞 #
+> 𝑑 "
+> 𝑑 #
+> … GROUP BY user_id … JOIN ON u.user_id = o.uid
+> user_id →
+> Dimension·Intent
+> user_id →
+> Join Key·Intent
+> Entity · Granularity
+> Table Schema 𝑠 !
+> Domain Knowledge 𝐾 !
+> LLM LLM
+> LLM Reduce Column Metadata
+> user_id: Dim + Join Key
+> Query Examples
+> Aggregated NL Intents
+> Resolve Conflicts
+> ……
+> Merge Multi-Roles
+
+Figure 3: The Map-Reduce pipeline for metadata synthesis. 
+
+in SQL, the agent limits each query to a single retrieval step involving only simple predicates and aggregations. 
+
+• Python analysis. Finally, the agent writes Python code to per-form the analysis and computation. The agent executes the code in a sandbox and iteratively refines it based on execution feed-back until the task is complete, before validating the resulting outputs and synthesizing them into interpretable conclusions. 
+
+Knowledge base. To support LangData across this workflow, we design Subtext as a knowledge base that turns the raw data sources above into reusable knowledge records, which are materialized offline and supplied to LangData at runtime. Subtext comprises four types of knowledge: 
+
+• Augmented table metadata. This metadata retains the origi-nal table_name and adds a recording_granularity field that specifies the unit of observation represented by each row, such as a day or an hour. The table_description field describes the content of the table, the business entity, and its typical use cases. 
+
+• Augmented column metadata. It preserves column_name and 
+
+column_type from the source schema and adds a column_desc ription field that specifies the business meaning and analytical role of each column, such as whether it serves as a dimension or measure. The related_keys field records the keys associated with the column and provides evidence for joins across tables. 
+
+• Profiling data. The profiling process first maps the physical type of each column to its semantic business type, which is recorded in 
+
+semantic_type . For example, an int column containing values such as “20260809” is identified as a date. The distribution field then summarizes relevant value statistics, such as the minimum and maximum values or the set of valid categorical values, while the samples field provides representative values. 
+
+• Lineage data. At the table level, these data summarize how the target table is derived from its source tables. They record the data scope, including the row granularity, the filters built into the table, and the physical sources, as well as the join keys and the provenance of each dimension field. For each metric field, they record its final calculation logic, such as a SUM aggregation or a 
+
+CASE expression, together with the granularity of its formation. Subtext supports LangData by aligning these four knowledge types with the workflow. Augmented table and column metadata guide the table retrieval in schema linking, profiling data informs SQL generation, and lineage data supports Python analysis. Shal-lower layers cover more tables at lower cost whereas deeper layers are materialized on demand, so LangData receives the minimal knowledge needed at each stage. The next section details the tech-niques for constructing, providing, and maintaining this knowledge. 
+
+## 4 Key Techniques 4.1 Knowledge Construction 
+
+4.1.1 Table and Column Augmented Metadata. Raw metadata often lacks the business semantics required for schema linking, forcing an LLM to infer table relevance solely from ambiguous names and data types. Ad hoc SQL queries provide complementary behavioral evidence by revealing how analysts use tables in practice, including column associations and join conditions. We therefore infer table and column semantics from the ad hoc queries that reference them. However, this evidence is distributed across many queries, and synthesizing the entire collection directly in one LLM call often yields inaccurate or incomplete annotations for two reasons. First, a column may serve different roles across queries. Aggregating these queries before interpretation can therefore obscure query-specific semantics. Second, interpreting individual queries and reconcil-ing evidence across queries require distinct reasoning operations. As shown in Figure 3, we thus adopt a Map-Reduce pipeline that first extracts local semantic evidence from each query and then reconciles it across all representative queries of the table. 
+
+Mapping individual queries. For each table 𝑡 𝑖 , the Map stage applies an LLM to each associated ad hoc query 𝑞 𝑗 ∈ Q 𝑖 , where 
+
+Q𝑖 contains the representative queries retained by the similarity filter in Section 4.3. The input comprises three components: the query SQL text, the table schema metadata, and general knowledge covering business context and domain-specific term definitions. Prompting proceeds in two sequential steps. First, the LLM parses the SQL syntactic structure and identifies the analytical intent, ref-erenced tables, and referenced columns. Second, from this structure, it infers business semantics to generate a summary description 𝑑 tbl 
+
+> 𝑗
+
+of the queried table and a specific description 𝑑 col  
+
+> 𝑗,𝑐
+
+of each refer-enced column 𝑐 ∈ C 𝑗 . It also records the granularity at which the query accesses the table and the join keys involving the referenced columns. The collection of local descriptions generated for table 𝑡 𝑖 
+
+in the Map stage is defined as 
+
+D𝑖 ={︁(︁ 𝑑 tbl  
+
+> 𝑗
+
+, {𝑑 col  
+
+> 𝑗,𝑐
+
+}𝑐 ∈ C 𝑗 )︁}︁ 𝑚 𝑖  
+
+> 𝑗 =1
+
+= LLM map (︁ Q𝑖 , 𝑠 𝑖 , K𝑖 )︁ .
+
+Reduce stage synthesis. The Reduce stage synthesizes D𝑖 into the augmented metadata record M𝑖 , taking three inputs: database background knowledge K𝑖 , raw table schema metadata 𝑠 𝑖 , and the Map local descriptions D𝑖 . While preserving original schema fields, the prompt distinguishes complementary from conflicting descrip-tions across queries. When a column serves different roles, the LLM retains all of them; when queries suggest contradictory meanings, it checks them against K𝑖 and raw comments in 𝑠 𝑖 , falling back               
+
+> 4Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData INT STR ...
+> Physical Type Semantic Type
+> date / id / category date / id / text other types
+> Analysis Methods Temporal Profile
+> Range
+> 2020-01-01 ~ 2026-08-31
+> Format
+> %Y%m%d
+> 2020 2023 2026
+> Distinct Count
+> 1,001,024
+> Missing Count
+> 8,256 (0.1%)
+> Identifier Profile Categorical Profile Numeric Profile
+> 100012345 100012346
+> Top Values
+> ONLINE 42.3% STORE 31.7% APP 12.5%
+> Example Values
+> 010 210 410 6
+> Range
+> 0.00 ~ 125,000.00
+> Mean / Std
+> 1,234.56 / 2,345.67
+> Distribution
+> Template Matching format / pattern
+> Numeric Analysis range / distribution
+> Basic Analysis unique / length
+> There is usually a semantic gap between these two types.
+> Statistical Analysis
+
+Figure 4: The framework of profiling data construction. 
+
+to the majority meaning in D𝑖 if raw comments are missing. The resulting table-level description ˆ𝑑 tbl  
+
+> 𝑖
+
+summarizes the table content, represented business entity, and typical use, while the column-level description ˆ𝑑 col  
+
+> 𝑖,𝑐
+
+synthesizes recurring business semantics and ob-served analytical roles for each column 𝑐 ∈ C 𝑖 =⋃︁ 𝑗 C𝑗 . Moreover, the Reduce stage aggregates the Map analytical intents into query examples phrased as natural language requests against the table. Appendix B gives the full Map and Reduce prompts (Figures 12 and 13). For tables without ad hoc SQL and thus lacking behavioral evidence, we infer business semantics directly from raw schemas via a dedicated schema-only prompt (Figure 14 in Appendix B). The Reduce process is formalized as 
+
+M𝑖 =(︁ ˆ𝑑 tbl  
+
+> 𝑖
+
+, { ˆ𝑑 col  
+
+> 𝑖,𝑐
+
+}𝑐 ∈ C 𝑖 )︁ = LLM reduce (︁ 𝑠 𝑖 , D𝑖 , K𝑖 )︁ .
+
+4.1.2 Profiling Data. Once schema linking identifies relevant tables and columns, the agent generates SQL to retrieve data for analysis. However, queries may return incorrect results when predicates or operations mismatch underlying column value representations. Profiling data therefore provides the value context to construct ex-ecutable predicates and select valid operations. For example, when filtering by date and price, it reveals whether dates use “20260601” or “2026-06-01” and whether prices are in cents or dollars. Column metadata explains what a column means to locate relevant data, whereas profiling data specifies how values are stored to query selected columns correctly. Specifically, a profile maps physical col-umn types to semantic types, summarizes values by semantic type, and records representative values and formats. Profile construc-tion consequently requires interpreting physical representations, selecting appropriate statistics, and controlling computational cost. 
+
+Semantic value profiling. Physical storage types do not reliably capture column semantics for profiling. As shown in Figure 4, an 
+
+INT or STR column may represent a date, an identifier, a category, or a numeric measure. We therefore retain the original physical type alongside an inferred semantic type, giving the agent both storage and semantic views. From the observed values of each column 𝑐 ∈ C 𝑖 including missing entries, the profiler checks and summarizes four semantic types in order of specificity. 
+
+• Temporal profile. These columns encode time values. Template matching compares observed values against date and time for-mats such as %Y-%m-%d and %Y%m%d , classifying a column as temporal once matches form valid calendar values and recording its recognized format and time range. 
+
+• Identifier profile. These columns encode entity keys rather than magnitudes. Numeric analysis identifies an identifier such as customer_id when its observed values follow a nearly unique distribution, and summarizes the column by distinctness and missingness rather than numerical moments. 
+
+• Categorical profile. These columns draw values from a limited recurring domain. Cardinality analysis checks whether values re-peat within a small set, such as a status field taking paid , cancelled ,and refunded , and summarizes the column by its top recurring values, frequencies, and proportions. 
+
+• Numeric profile. The remaining quantitative columns repre-sent numerical measures. General statistical analysis summarizes their distributions through the range, central tendency, disper-sion, and quantiles, while applying logarithmic bins to broad positive distributions to retain the structure of the long tail. Applying the matched analysis to every 𝑐 ∈ C 𝑖 yields the table-level profile, and Figure 15 in Appendix B illustrates a profiling record for a trade order table. 
+
+Efficient profiling. To bound the computational cost on large tables, the profiler enforces a fixed row budget per table. When a table does not exceed this budget, the profiler scans all rows. Otherwise, in storage scan order, it deterministically divides the budget into three equal contiguous slices drawn from the head, middle, and tail of the table, assigning any remainder rows to the tail slice. Because rows near the beginning of a table may not represent later records, spreading the fixed budget across distinct positions avoids the bias of scanning only a contiguous prefix. 
+
+4.1.3 Lineage Data from Production SQL. After retrieving the rel-evant data, the agent must determine the definitions and calcu-lation logic of the metrics requested in the query, including the data sources, filters, joins, and aggregations used to derive each value. The augmented metadata provide business semantics, while the profiling data provide value-level evidence; however, neither captures the underlying calculation logic. To obtain this missing evidence, we extract lineage data from production SQL queries. Specifically, lineage records trace each target table or field to its upstream sources and preserve the transformations applied during its derivation. Although scheduled production queries encode such information, their multilevel common table expressions, nested subqueries, and user-defined functions make reliable extraction challenging. Neither an LLM nor a rule-based parser is sufficient in isolation: an LLM may hallucinate invalid alias chains, whereas a rule-based parser cannot recover business semantics or resolve incomplete alias references. 
+
+AST LLM. To address these challenges, as shown in Figure 5, we propose an AST (i.e., abstract syntax tree) LLM architecture that separates syntactic parsing from semantic reasoning. Given a pro-duction SQL query 𝑝 𝑗 ∈ P 𝑖 and the metadata context 𝑠 𝑖 of the target and candidate source tables, the system first converts the query into an AST, a tree-based intermediate representation whose nodes correspond to syntactic constructs such as SELECT clauses, JOIN 
+
+operations, and expressions. The AST parser then deterministically          
+
+> 5Wang et al. AST Parsing
+> SQL Parser Query Subquery Join Filter Agg t1 orders uusers
+> Lineage Record
+> Data Scope
+> dt >= 20260101
+> Source Tables
+> orders, users
+> Join Keys
+> t1.uid =u.id
+> Metric Logic
+> SUM(price)
+> Production SQL
+> LLM Reasoning
+> Verified AST Schema LLM
+> Production SQL
+> 1WITH t1 AS (
+> 2SELECT uid,SUM(price) AS amt
+> 3FROM orders o WHERE o.dt >= '20260101'
+> 4
+> GROUP BY uid )
+> 5
+> SELECT u.region,t1.amt
+> 6
+> FROM t1 JOIN users u ON t1.uid = u.id
+> Schema Metadata
+
+Figure 5: The AST-LLM architecture for lineage extraction. 
+
+resolves source dependencies across multilevel common table ex-pressions, nested subqueries, and alias bindings to physical tables. Confined to this verified structure and 𝑠 𝑖 rather than reconstructing paths from raw SQL, the LLM annotates the semantic transforma-tions that define the calculation logic while avoiding structural hallucination. Figure 16 in Appendix B gives the full prompt. For-mally, let ASTParse (𝑝 𝑗 , 𝑠 𝑖 ) denote the verified structural skeleton derived from 𝑝 𝑗 and 𝑠 𝑖 . Each table-level lineage collection L𝑖 con-tains one lineage record ℓ𝑖,𝑗 for every production query 𝑝 𝑗 ∈ P 𝑖 ,defined as 
+
+ℓ𝑖,𝑗 = LLM lin (︁ 𝑝 𝑗 , ASTParse (𝑝 𝑗 , 𝑠 𝑖 ), 𝑠 𝑖 )︁ , 𝑝 𝑗 ∈ P 𝑖 .
+
+## 4.2 Knowledge Consumption 
+
+Our industrial practice shows that data agent performance depends not only on whether knowledge is available but also on how it is consumed. The same correct knowledge can help or hinder rea-soning depending on the workflow stage at which it is accessed, the injected payload components, and its representation form. We therefore route knowledge according to decision stages, curate only the most decision relevant content, and represent knowledge for agents as semantic text. 
+
+Progressive Disclosure. Supplying a data agent with all knowl-edge can hurt rather than help. In Figure 1(b), schema linking achieves its highest recall with augmented metadata alone, whereas adding profiling and lineage data increases token cost while degrad-ing recall. Because schema linking relies on business descriptions to match candidate tables to a request, value distributions and deriva-tion logic do not aid table selection, instead introducing tangential details that distract the LLM from decisive evidence. More gener-ally, each stage of LangData addresses a distinct decision and re-quires matching evidence. Beyond augmented metadata for schema linking, SQL generation requires profiling data to determine valid literals and temporal formats, while Python analysis depends on lineage data to apply correct metric definitions and formulas. We therefore adopt a progressive knowledge disclosure strategy where each stage builds on the knowledge of preceding stages, adding only the layer required for the current decision and only for ta-bles retained so far. Accordingly, LangData consults profiling data before SQL generation and lineage data before Python analysis. 
+
+Payload Selection. Progressive disclosure determines the knowl-edge type for each stage, yet each record contains multiple com-ponents, only some of which directly inform the current decision. For augmented metadata in schema linking, we drop fields such as aliases and usage notes from the full record while retaining the schema, business descriptions, and query examples. The retained components capture what a table means and what queries it an-swers, whereas the dropped ones concern how the table is used and can distract retrieval from the query terms. Thus, we observe this selected payload achieves higher recall than both the full record, which introduces noise, and sparser payloads that drop business descriptions or query examples, which lose key matching cues. Similar patterns hold for other knowledge types. Profiling data retains the formats, categorical domains, and orders of magnitude required for predicate construction while omitting fine-grained distributions such as histograms. Lineage data omits explanations of intermediate nodes and raw SQL fragments, retaining only the final calculation logic for each metric, along with built-in filters and renamed fields. Therefore, a knowledge record is more useful when it retains only the components relevant to the decision it supports. 
+
+Expression Form. Beyond selecting what to deliver, we also revisit how the delivered knowledge is expressed. In our initial design, knowledge records were supplied to the agent as JSON objects, whose fixed fields are convenient for storage and programmatic access. However, we observe that this structure is not well suited to how the agent consumes knowledge. JSON scatters related facts across repeated field keys, delimiters, and nested brackets. These tokens occupy context while carrying little business meaning them-selves, and the agent must recover from the nesting how a format constraint relates to a column or how a filter relates to a metric. We therefore express knowledge as compact semantic text, which states these relations explicitly. We observe that, given identical facts, semantic text outperforms JSON across all three stages. For augmented metadata and lineage data, the construction prompts in-struct the LLM to generate each final record directly in textual form, allowing the record to be delivered to the agent without further conversion. In contrast, profiling statistics are computed program-matically rather than generated by an LLM, and we therefore render them using deterministic templates. The slots in each template are filled with the statistics retained during payload selection, such as the storage format and time range of a temporal column. Slots without values are omitted. This rendering requires no additional LLM calls and reproduces the computed statistics exactly. 
+
+## 4.3 Knowledge Maintenance 
+
+Materialized knowledge must be maintained as the warehouse evolves. Otherwise, outdated semantics or metric definitions may          
+
+> 6Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData Ad hoc SQL Production SQL Table Data
+> Similarity UDF Template Hash Lazy Constraint Probe
+> Set Extraction Literal masking
+> col(q) tok(q)
+> Jaccard Matching
+> col(q) = col(rep)
+> Jaccard ≥ θ
+> Template Hashing Template [${var}] Hash(T) Hash Lookup
+> hcurr vs hstored
+> On-Access Sampling Query Access +Age > 30d
+> Latest 50k Rows
+> Constraint Check Temporal Format Cat. Domain Numeric Magnitude
+> ✓Class Hit
+> !New Class Fast Reuse Map Reduce
+> ✓Hash Match
+> !Hash Shift Fast Reuse AST LLM
+> ✓Pass
+> !Violation Fast Reuse Resampling
+> Updated Knowledge
+> Metadata Lineage Profiles
+
+Figure 6: The workflow of selective recomputation. 
+
+cause the agent to generate SQL that executes successfully but pro-duces plausible yet incorrect answers. However, maintenance is costly because each record is derived from all supporting evidence. An LLM-synthesized record cannot be incrementally updated by re-moving expired or incorporating new evidence, while the semantic type and statistics of a profile are inferred from the entire sam-ple. Consequently, each update requires recomputing the record through additional LLM calls or table scans. Affordable maintenance at the scale of WeData therefore requires separating recurring evi-dence from evidence changes that warrant recomputation. 
+
+Selective Recomputation. Warehouse activity produces substan-tial recurring evidence. For example, a dashboard query may be reissued daily with a different date while preserving the same ana-lytical intent, and newly arrived values may continue to conform to an existing profile. Reprocessing such evidence repeatedly wastes computation without introducing new construction inputs. We therefore propose selective recomputation , which organizes support-ing evidence into classes and triggers recomputation when the class set of a record changes. To preserve newly observed evidence pat-terns, class assignment follows a conservative policy that creates a new class whenever incoming evidence fails to match any existing representative. Figure 6 shows how we instantiate this mechanism across knowledge types by their supporting evidence. For augmented metadata, since multiple ad hoc SQL statements often express the same query intent, we apply a similarity UDF (i.e., user-defined function) to group statements from the preceding 30 days into classes, each represented by one statement. Because query intent depends on the referenced columns and their com-binations rather than varying literals such as dates, we represent each statement 𝑞 𝑗 using two sets. The column set col (𝑞 𝑗 ) contains the table columns appearing in 𝑞 𝑗 after stripping table and alias prefixes, while the token set tok (𝑞 𝑗 ) tokenizes 𝑞 𝑗 after masking nu-meric and date literals with placeholders and retaining categorical string literals. Statements with different column sets are placed into separate classes so newly referenced columns are always captured, whereas statements sharing the same column set are compared via the Jaccard coefficient of their token sets to abstract away variations in aliases, keywords, and clause ordering. Formally, the similarity between 𝑞 𝑗 and 𝑞 𝑘 is defined as sim (𝑞 𝑗 , 𝑞 𝑘 ) =
+
+⎧⎪⎪⎨⎪⎪⎩
+
+|tok (𝑞 𝑗 ) ∩ tok (𝑞 𝑘 )| |tok (𝑞 𝑗 ) ∪ tok (𝑞 𝑘 )| , if col (𝑞 𝑗 ) = col (𝑞 𝑘 ),
+
+0, otherwise. Scanning statements from newest to oldest in a single pass, the UDF assigns a statement to an existing class unless its similarity to every stored representative falls below 𝜃 = 0.8, in which case it forms a new class as the representative. During weekly maintenance of hot tables, any incoming ad hoc SQL statement that forms a new class extends the class set and triggers metadata recomputation. For lineage data, since each production SQL statement 𝑝 𝑗 ∈ P 𝑖 is the fixed text of a scheduled task, it forms a separate class identified by a template hash, and a hash change triggers regeneration of ℓ𝑖,𝑗 .Computing this hash before substituting scheduling variables such as ${bizdate} keeps it invariant across daily executions. Knowl-edge is also updated when WeData propagates a schema change, which triggers regeneration of the affected columns, table descrip-tions, or lineage records. Profile maintenance combines schema events with lazy con-straint probes, both of which rebuild the profile by resampling the table and repeating the procedure in Section 4.1. Whereas WeData propagates schema changes directly, value-constraint shifts require explicit detection. Because scanning all tables for newly arrived values would be costly, this check is performed only when a table is accessed. When a user query accesses a table with a profile that has not been refreshed for more than 30 days, a probe examines the latest 50,000 rows of the newest partition and checks each value against the constraints recorded for the corresponding column. These constraints include the format of temporal values, the set of categorical values, and the order of magnitude of numeric val-ues. To ensure reliable detection from this small sample, the probe does not infer semantic types again, as doing so could misclassify a categorical column as an identifier. It also compares orders of magnitude rather than raw ranges to avoid treating the natural growth of numeric values as a constraint violation. If the probe detects a violating value, such as a change in a date column from “20260601” to “2026-06-01”, the profile is rebuilt using the same pro-cedure. Otherwise, only the refresh time of the profile is updated. Appendix D provides further implementation details. 
+
+## 5 Experimental Evaluation 5.1 Experiment Settings 
+
+Datasets. We construct WeSQL as an internal benchmark for en-terprise data analysis on the WeData platform. Specifically, WeSQL contains 327 natural-language requests over a candidate pool of 186 tables drawn from e-commerce, video, and WeChat services, matching the scale of the candidate pools that LangData processes in production. These tables are associated with both ad hoc and production SQL, allowing every knowledge type to be constructed and evaluated on the same requests. All requests and their gold SQL annotations are manually authored by data analysts and are verified to have no overlap with the ad hoc SQL used for meta-data enhancement, ensuring that no test content leaks into the constructed knowledge. A single request may admit multiple valid analysis plans that rely on different sets of relevant tables. We 
+
+> 7Wang et al.
+
+Table 1: Schema linking and end-to-end execution accuracy of LangData and academic baselines with Subtext on WeSQL and Spider 2.0 Lite. Results are percentages, and boldface marks the best result per metric column. Method Variant WeSQL Spider 2.0 Lite SRR NSR NSP NSF EX SRR NSR NSP NSF EX 
+
+RSL-SQL Vanilla 63.61 78.29 21.98 34.32 22.94 55.03 77.85 17.62 28.74 23.03 + Knowledge Base 73.70 84.81 28.47 42.63 40.37 83.18 96.20 23.84 38.21 35.10 APEX-SQL Vanilla 65.14 79.59 11.98 20.83 27.52 51.19 75.66 14.54 24.39 28.88 + Knowledge Base 71.25 84.46 20.41 32.88 44.04 81.90 95.07 46.02 62.02 44.42 AV-SQL Vanilla 68.50 81.14 25.52 38.83 32.11 47.35 73.05 21.19 32.85 34.73 + Knowledge Base 74.31 89.65 31.72 46.86 46.79 80.99 93.36 21.38 34.79 52.10 LangData Vanilla 70.64 83.84 34.21 48.59 32.42 56.12 84.43 19.04 31.07 30.16 + Knowledge Base 81.96 90.14 34.90 50.32 56.88 90.13 97.01 31.78 47.88 61.61 
+
+therefore manually annotate multiple gold configurations when applicable and consider an output correct if it matches any of them. We additionally evaluate on Spider 2.0 Lite [11], a public en-terprise benchmark comprising 547 examples across BigQuery, Snowflake, and SQLite. It tests agents on large schemas and complex workflows requiring long-context understanding and multi-step reasoning, while its lack of historical SQL evaluates Subtext when metadata is inferred from schemas alone. 
+
+Baselines. To assess the generalizability of the knowledge base beyond LangData, we evaluate three representative Text2SQL base-lines. RSL-SQL [5] combines bidirectional schema pruning, con-textual schema enhancement, and dual-mode selection to reduce schema-linking errors. APEX-SQL [4] grounds Text2SQL gener-ation in agentic hypothesis verification based on observed data through exploration and profiling. AV-SQL [14] decomposes com-plex queries into CTE-based agentic views over schema chunks before planning, generating, and revising the final SQL query. 
+
+Metrics. We evaluate schema linking using SRR (i.e., strict schema recall rate), NSR (i.e., normalized schema recall), NSP (i.e., normal-ized schema precision), and NSF (i.e., normalized schema F1). SRR measures the proportion of questions for which all gold tables are retrieved. NSR and NSP are computed by averaging the per-query recall and precision scores, respectively, over the candidate table sets, and NSF is the harmonic mean of NSR and NSP. We measure end-to-end correctness using execution accuracy (EX), which indi-cates whether the agent’s predicted result is equivalent to at least one reference result. Following the Spider 2.0 Lite evaluation proto-col, both predicted and reference results are exported as CSV files, requiring the predicted result to contain the core information of the reference answer without enforcing column order or penalizing additional columns. Appendix A provides detailed definitions of all metrics. 
+
+Settings. We use GLM-5.2 as the default backbone model and ad-ditionally evaluate DeepSeek-V4 Pro, Qwen3.8-27B, and Hy3 for comparison. Because WeSQL is built on internal user data, all mod-els are deployed locally to keep the data within the company. To attribute performance differences to the evaluated knowledge con-figuration rather than decoding behavior, all runs use temperature 1.0, top-p 0.95, and top-k 40. At runtime, each agent receives the 
+
+Table 2: Backbone comparison of AV-SQL and LangData with DeepSeek-V4 Pro on WeSQL and Spider 2.0 Lite.                                     
+
+> Method Variant WeSQL Spider 2.0 Lite SRR NSF EX SRR NSF EX
+> AV-SQL Vanilla 64.83 36.47 29.36 44.79 30.90 31.81 +Knowledge Base 70.64 44.26 43.12 76.97 33.02 47.90 LangData Vanilla 66.67 45.73 30.28 53.02 29.35 27.97 +Knowledge Base 78.29 47.72 52.29 85.56 45.42 57.04
+
+full schema of its candidate pool, comprising the 186 WeSQL tables or the target database of each Spider 2.0 Lite example, produces at most 16,384 tokens, and executes read-only SQL. Tool use is limited to 15 calls, including retries, within a 600s timeout. 
+
+## 5.2 Main Results 
+
+Across Agents. To evaluate whether Subtext generalizes across data agents, Table 1 compares LangData with three baselines on WeSQL and Spider 2.0 Lite under paired settings. Vanilla retains the original schema context of each method, whereas + Knowledge Base preserves the search, planning, and execution workflow of each agent while injecting our constructed knowledge through its existing context interface. On Spider 2.0 Lite, where historical SQL is absent, Subtext supplies profiling data together with metadata inferred from schemas alone (Figure 14 in Appendix B). Subtext improves execution accuracy for every agent on both benchmarks, lifting the three baselines by over 50% in relative terms on average. Since agent workflows remain unchanged and gains persist without historical SQL on Spider 2.0 Lite, these improve-ments stem directly from the supplied knowledge. Across schema linking metrics, Subtext consistently boosts recall. On Spider 2.0 Lite, LangData has lower NSP and NSF than APEX-SQL + Knowledge Base because its pruning prioritizes high recall to retain all required tables, leaving extra candidates for downstream filtering. Overall, LangData achieves the highest EX on both benchmarks, outper-forming the strongest baseline because decoupling SQL retrieval from Python analysis lets each stage consume targeted knowledge. Although absolute EX remains moderate due to the high complexity                 
+
+> 8Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData Schema linking Text2SQL Python analysis
+> Augmented metadata Augmented metadata + profiling Augmented metadata + profiling + lineage
+> 0.878 0.498 0.621 0.858 0.664 0.657 0.821 0.645 0.740
+> Recall Acc. Acc.
+> 0.65 0.75 0.85
+> Task metric
+> Schema linking Text2SQL Python analysis
+> 0.852 0.878 0.654 0.664 0.703 0.740
+> JSON Text
+> 10k 100k Tokens (log)
+> 0800 1600
+> Tokens
+> Schema +Augmented metadata +Profiling +Lineage All
+> 0.80 0.84 0.88
+> Recall
+> Recall Tokens
+> Full −Alias −Usage −Gran. −Examples −Descr. 0.80 0.84 0.88
+> Recall
+> Recall Tokens
+> (a) Knowledge Overload (b) Stage Alignment (c) Payload Selection (d) Expression Form
+
+Figure 7: Ablation study of knowledge consumption strategies for LangData on WeSQL. 
+
+of enterprise workloads in WeSQL and Spider 2.0 Lite, exceeding 90% normalized recall ensures that the agent still locates target tables and yields a usable starting query for refinement. 
+
+Across Backbones. To test whether our findings depend on a spe-cific foundation model, Table 2 replaces GLM-5.2 with DeepSeek-V4 Pro for LangData and AV-SQL, the strongest baseline in Table 1, while keeping the constructed knowledge base, prompts, and run-time settings unchanged. Incorporating Subtext improves schema linking and execution accuracy across both agents and benchmarks. Although switching to DeepSeek-V4 Pro slightly lowers absolute scores across variants, the gain from Subtext far outweighs this backbone shift, confirming that improvements stem from curated domain knowledge rather than model-specific capabilities. More-over, consistent with GLM-5.2, LangData achieves larger gains from Subtext than AV-SQL and leads on every metric once knowledge is supplied, confirming that the benefits of Subtext hold consistently across model families. 
+
+## 5.3 Ablation Study 
+
+Knowledge Consumption. To evaluate how runtime knowledge delivery affects LangData, Figure 7 conducts four ablations on WeSQL under fixed tasks, model settings, and knowledge facts. Specifically, (a) Knowledge Overload preloads cumulative knowl-edge layers into schema linking, (b) Stage Alignment evaluates cumulative knowledge bundles across the three workflow stages, (c) Payload Selection cumulatively strips components from full aug-mented metadata in schema linking, and (d) Expression Form delivers identical facts as JSON or semantic text. Each stage receives the gold outputs of preceding stages and reports field-level recall for schema linking, isolating stage behavior from upstream errors. Across all four ablations, aligning knowledge with the target decision outperforms supplying fuller context. In Figure 7(a) and (b), each stage peaks when given only the layer matching its decision, whereas preloading downstream layers inflates prompt tokens by up to an order of magnitude while diluting attention on decisive cues. Figure 7(c) likewise peaks once aliases, usage notes, and gran-ularity are stripped, since removing auxiliary details cuts token cost and noise while further dropping examples or descriptions erases core matching semantics. Finally, in Figure 7(d), semantic text consistently beats JSON, especially in Python analysis, because 
+
+Table 3: Ablation studies of augmented metadata quality. Method Cosine Similarity SRR NSF EX 
+
+Schema Inference 45.90 72.58 33.93 45.16 Historical SQL – 75.00 36.87 49.19 Direct Synthesis 65.49 79.03 43.10 54.03 Map Reduce 68.30 80.65 49.49 58.06 Table 4: Lineage extraction quality under LLM-Only and AST-LLM configurations across field logic and source topology. Good, Fair, and Bad denote grades on which all three judges agree, and Manual Pass and Manual Fail denote the verdicts of human reviewers on the remaining records. 
+
+Dimension Method Avg. Score Good Fair Bad Manual Pass Manual Fail 
+
+Field Logic LLM-Only 65.87 17.65 51.47 10.78 7.35 12.75 AST-LLM 71.50 29.41 49.51 8.33 4.90 7.84 Source Topology LLM-Only 66.03 24.51 45.10 8.33 9.80 12.25 AST-LLM 77.69 54.90 29.41 1.47 8.33 5.88 
+
+stating metric and filter relations in prose spares the model from reconstructing them across nested brackets and keys. 
+
+Metadata Quality. To evaluate our metadata synthesis pipeline, Table 3 tests LangData on an analyst-written query set disjoint from WeSQL, masking manual business annotations during generation to serve as cosine similarity references, as detailed in Appendix A. 
+
+Schema Inference uses schemas alone, Historical SQL supplies raw ad hoc queries without generating descriptions, Direct Synthesis 
+
+summarizes all table queries in one call, and Map Reduce interprets queries individually before reconciliation. Map Reduce performs best across metrics. Distilling queries into metadata far outperforms 
+
+Historical SQL , while Map Reduce further beats Direct Synthesis ,especially on NSF and EX, by preserving distinct column roles across queries that a single call blurs. 
+
+Lineage Quality. To verify that separating syntactic parsing from semantic reasoning improves lineage extraction, Table 4 compares 
+
+AST-LLM against LLM-Only , which extracts lineage directly from 
+
+> 9Wang et al.
+
+Table 5: Effect of profiling strategy on LangData execution accuracy and runtime exploration, where Tool Calls denotes the average number of tool call rounds and Token Usage denotes average token consumption during SQL generation. Strategy EX Tool Calls Token Usage 
+
+No Profiling 50.76 13.7 10.2K Sampled Profiling 56.88 4.4 3.8K Full Profiling 57.49 3.3 3.2K 
+
+Table 6: Execution accuracy (%) of LangData before and after evidence-driven knowledge refresh. Columns group requests by the evidence source associated with each refresh, and Overall aggregates all sources. 
+
+EX Schema Ad hoc SQL Profiling Production SQL Overall 
+
+Before 50.00 53.13 38.46 41.18 46.60 After 57.14 62.50 57.69 52.94 58.25 
+
+raw SQL, across 204 internal tables and their production SQL. Three LLM judges score each record on Field Logic and Source Topology ,with human reviewers adjudicating disagreements, as detailed in Appendix B. AST-LLM outperforms LLM-Only on both dimensions, raising average scores and unanimously Good rates while cutting 
+
+Bad and Manual Fail rates. Gains are largest on Source Topology ,where unanimously Good records more than double because de-terministic parsing resolves multilevel CTEs, nested subqueries, and alias bindings that raw LLM prompting often hallucinates, while this verified skeleton also anchors formula interpretation in 
+
+Field Logic . Downstream on WeSQL, EX rises from 51.68% with-out lineage to 54.13% with LLM-Only and 56.88% with AST-LLM ,confirming that cleaner lineage translates into higher accuracy. 
+
+Profiling Utility. To evaluate whether profiling data improves execution while reducing runtime exploration, we fix the agent, augmented metadata, lineage data, and runtime settings, and com-pare No Profiling , our deployed Sampled Profiling , and Full Profiling 
+
+on WeSQL. Table 5 shows that profiling improves accuracy and ef-ficiency simultaneously. Sampled Profiling raises EX by 6.12 points over No Profiling , while cutting tool calls by 67.88% and token us-age by 62.75%. Without profiling, the agent averages 13.7 rounds against a limit of 15 calls, nearly exhausting its budget on repeated attempts to discover how values are stored. Exposing these con-straints beforehand turns this trial-and-error loop into targeted SQL generation. Compared with Full Profiling as an upper refer-ence, Sampled Profiling recovers nearly 99% of its EX with about one extra tool call per request while scanning at most a fixed row budget per table, since bounded samples already expose the formats, categorical domains, and orders of magnitude needed for predicate construction at warehouse scale. 
+
+## 5.4 Micro Experiments 
+
+Knowledge Generation Overhead. To assess the operational cost of producing the knowledge base, we measure the input tokens, Map Stage Reduce Stage Lineage   
+
+> 05k 10k 15k
+> Tokens Input tokens Output tokens Latency
+> 5,124 3,633 12,369 5,471 5,525 9,536 10 s 100 s
+> Latency
+> 11.7 s 16.1 s 125 s
+
+Figure 8: Average token consumption and latency of offline knowledge generation. GLM-5.2 DeepSeek-V4 Pro Hy3 Qwen3.8-27B LangData model 30 40 50 60 Execution accuracy (%)                 
+
+> 32.4 30.3 28.4 27.5 56.9 52.3 50.5 49.5 55.7 53.8 49.8 51.7 53.8 51.4 48.9 48.6 54.1 51.7 48.9 47.4
+> Knowledge Generation Model Vanilla GLM-5.2 DeepSeek-V4 Pro Hy3 Qwen3.8-27B
+
+Figure 9: Execution accuracy across knowledge generation and LangData models. 
+
+output tokens, and latency of the metadata Map stage, metadata Reduce stage, and lineage extraction over knowledge generation jobs. Figure 8 shows that cost reflects the nature of each stage. Map processes short ad hoc queries quickly, and Reduce incurs the largest input volume by aggregating local descriptions yet remains fast under parallel prefill, whereas lineage extraction dominates latency because tracing deeply nested CTEs, subqueries, and UDFs requires lengthy autoregressive output generation. All of these stages run asynchronously before any request arrives, so construction adds no latency to agent interaction, and each record is generated once and then reused by every subsequent query on its table until its evidence classes change. 
+
+Impact of Evidence-Driven Refresh. To quantify the down-stream impact of evidence-driven refresh, we collect 103 WeSQL requests whose tables experienced changes in schemas, ad hoc SQL, profiled values, or production SQL. We run LangData with the knowledge records before and after the corresponding refresh while keeping all other configurations fixed. As shown in Table 6, refreshed knowledge improves execution accuracy across all four evidence sources and raises overall accuracy from 46.60% to 58.25%. The largest gains arise from profiling and production SQL changes, where updated value constraints and calculation logic prevent exe-cutable but semantically incorrect results. 
+
+Construction and Consumption. To quantify how knowledge construction models and LangData models jointly affect down-stream accuracy, we evaluate all sixteen combinations of GLM-5.2, DeepSeek-V4 Pro, Hy3, and Qwen3.8-27B on WeSQL. Figure 9 groups results by the LangData model, with the gray bar mark-ing the Vanilla result and the colored bars marking knowledge 
+
+> 10 Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData
+
+Table 7: The NSR and EX results under hybrid knowledge construction, where augmented metadata and lineage data are generated by different models. Metadata Model Lineage Model NSR EX 
+
+GLM-5.2 ( base ) GLM-5.2 ( base ) 90.14 56.88 GLM-5.2 DeepSeek-V4 Pro 90.14 56.27 DeepSeek-V4 Pro Qwen3.8-27B 87.84 54.74 Hy3 GLM-5.2 87.03 54.13 Qwen3.8-27B Hy3 86.29 53.52 19.15% 31.91% 48.94% 2.13% 6.38% 10.64% 0.71% 31.21% 2.13% 46.81%        
+
+> Schema linking Text2SQL Python analysis Metadata semantic error Recall failure Rerank error Profiling data error SQL logic error Python analysis error Lineage data error
+
+Figure 10: Distribution of primary errors across schema link-ing, SQL generation, and Python analysis. 
+
+constructed by each model. All sixteen Knowledge Base config-urations exceed their Vanilla counterparts, so every constructor, including the 27B open model, yields knowledge that improves every consumer. For a fixed consumer, swapping the constructor moves execution accuracy by only 2.83 points on average, whereas swapping the consumer under a fixed constructor spans 5.20 to 7.34 points. Sensitivity to the constructor is thus well below the sensitivity to the consumer, which indicates that the pipeline itself, rather than the strength of its LLM, largely determines the quality of the resulting knowledge. 
+
+Hybrid Knowledge Construction. To examine how individual knowledge layers differ in model sensitivity, Table 7 fixes LangData to GLM-5.2 on WeSQL and compares the homogeneous GLM-5.2 base against four hybrid knowledge bases that pair different models for augmented metadata and lineage. Both NSR and EX follow the strength of the metadata model. Replacing only the lineage model with DeepSeek-V4 Pro preserves NSR and lowers EX by just 0.61 points, whereas weakening the metadata model steadily widens the gap. Notably, pairing Hy3 metadata with GLM-5.2 lineage un-derperforms pairing DeepSeek-V4 Pro metadata with Qwen3.8-27B lineage, despite using the strongest model for lineage. Because metadata gates which tables enter the candidate set for all down-stream stages, construction budgets should prioritize assigning the strongest model to metadata. 
+
+## 5.5 Error Analysis 
+
+To locate the remaining bottlenecks between knowledge quality and agent reasoning, Figure 10 analyzes the 141 WeSQL requests that LangData fails to answer with Subtext. We assign each fail-ure to the earliest stage where it arises (left) and further separate errors in knowledge records from errors in agent reasoning (right). On the knowledge side, metadata semantic error misstates table semantics or conflates similar tables, profiling data error gives inac-curate formats, domains, or ranges, and lineage data error records an inconsistent metric convention. On the agent side, recall failure 
+
+and rerank error miss or drop a required table during schema link-ing, SQL logic error writes faulty filters, joins, or aggregations, and 
+
+Python analysis error implements flawed metric calculations. Incorrect knowledge records account for only 4.96% of all fail-ures, confirming that most errors occur even when the supplied evidence is accurate. Across every stage, knowledge errors remain negligible relative to agent errors. Moreover, failures concentrate in later stages, with Python analysis contributing nearly half and SQL generation nearly a third, while schema linking accounts for under a fifth. Thus, Subtext largely resolves data meaning and storage ambiguities, shifting the primary bottleneck to downstream reason-ing when composing complex joins, aggregations, and calculations. 
+
+## 5.6 Online Experiments 
+
+Deployment. On WeData, the system operates over about 14.3 million tables and 130 million fields. It has materialized augmented metadata for 8.7 million tables, covering 99.6% of fields, and lineage for 99.8% of the roughly 0.4 million tables with production SQL. Profiling is built on demand whenever a user query reaches a table, so the 37,000 tables that users actually query all carry profiles, while intermediate production tables incur no scan cost. Over 18 months, the service has issued 17.7 million LLM invocations. Selective recom-putation localized metadata regeneration to 0.64 million records, fewer than 8% of the 8.7 million enriched tables, together with 0.14 million lineage records, while processing continuous schema and SQL workload changes across WeData. Newly admitted tables obtain enhanced knowledge in 3.1 minutes on average. 
+
+Online Evaluation. To assess whether LangData remains usable on real requests, we evaluate it on 7,447 production sessions col-lected over five consecutive working days. Production requests carry no reference answers, so GLM-5.2 serves as the judge and scores each session from its execution trace: it assesses each tool call, aggregates these assessments by analysis stage, and assigns an overall score on a 0 to 5 scale that reflects both the correctness of the answer and the soundness of the process. Appendix C details the protocol. To verify that these scores reflect actual answer quality, analysts manually inspect sessions across all score bands on one day of traffic, covering every session below 3.5 and 30 randomly sampled sessions in each higher band. Figure 11 shows that judge scores closely track answer quality on real traffic. Scores concentrate at the upper end of the scale, with sessions rated 4.0 or above accounting for over 80% of traffic. Manual verification confirms this separation. Across the two sparse bands below 3.5, despite minor small-sample variance, pooled accuracy is only 25.0%, whereas accuracy climbs monotonically across the three higher bands and exceeds 93% in the top band. Weighting each band by its share of traffic yields an estimated online accuracy of 77.7%, which exceeds WeSQL accuracy because production sessions let users clarify their intent over multiple turns, whereas WeSQL poses more demanding analytical requests in a single turn.             
+
+> 11 Wang et al. 012345
+> Judge score
+> 020 40
+> Share (%)
+> 58.21 22.49
+> ≥ 4.0 ≥ 3.5 < 3.0 80.70% 85.44% 12.66%
+> <3.0 3.0–3.5 3.5–4.0 4.0–4.5 ≥4.5
+> Score band
+> 010 20 30
+> Sessions
+> 8416 4723 525 228
+> Failed Correct
+> 33.3% 20.0% 76.7% 83.3% 93.3%
+
+Figure 11: Online evaluation of LangData on production traf-fic. Left: distribution of judge scores. Right: manual verifica-tion of sessions in each score band, labeled with the share of sessions confirmed correct. 
+
+## 5.7 Lessons Learned and Future Work 
+
+Beyond the designs and evaluations above, we summarize three practical insights from operating Subtext on WeData. 
+
+Demand-Driven Provision. Knowledge cost grows with layer depth, so coverage should follow demand rather than warehouse size. Metadata covers most tables, lineage only those written by production SQL, and profiling scans a table only once a query reaches it, touching a tiny fraction of the warehouse. 
+
+Model Selection. Construction is robust to the choice of model, as every constructor in our study yields knowledge that improves every consumer, yet the layers differ in sensitivity. Metadata de-cides which tables enter the candidate set and benefits most from a stronger model, whereas lineage barely changes with it. Since construction runs offline and each record is reused across queries, assigning the strongest model to metadata adds no online latency. 
+
+Refresh on Evidence Shifts. Warehouse activity produces far more repeated executions, queries, and rows than changes to the evidence for knowledge construction. Organizing this evidence into stable classes concentrates maintenance on changes to query patterns, value constraints, schemas, and production SQL. This evidence-driven policy keeps recomputation tractable across mil-lions of tables while incorporating evolving evidence. 
+
+Future Work. First, offline execution accuracy remains bounded partly because current benchmarks evaluate single-turn requests, whereas production users clarify ambiguous intents across multiple turns, motivating multi-turn benchmarks and proactive clarifica-tion. Second, Subtext currently mines SQL workloads and table values, leaving newly admitted tables without query logs reliant on schema inference and omitting conventions in external docu-ments or general dataflow scripts, which we plan to incorporate as complementary evidence sources. 
+
+## 6 Related Work 
+
+Knowledge contexts. Semantic data management and data discov-ery systems organize metadata, table relationships, and provenance to make large enterprise data collections usable [2, 8, 10, 16, 23, 24]. Ontop uses manually specified ontologies and mappings to rewrite conceptual queries over relational data [17]. MASTRO provides a corresponding ontology based access system that combines such mappings with data sources [3]. Moving from explicit semantic mod-els to asset discovery, Aurum constructs an enterprise knowledge graph for relationship based source search [6]. At the behavioral level, Baeza-Yates and Tiberi extract semantic relations from query logs [1]. Most closely, Shkapenyuk et al. examine profiling, query log analysis, and SQL to text generation as automatic metadata sources for Text2SQL [20], focusing on metadata extraction for single-stage SQL generation rather than multi-stage agent work-flows or ongoing warehouse evolution. Overall, prior approaches either rely on manually maintained semantic models, focus on discovering assets, or study metadata sources in isolation. In con-trast, Subtext jointly derives behavioral semantics, value evidence, and transformation logic from enterprise artifacts, then routes and maintains the resulting knowledge as a reusable context for data agents across evolving warehouses. 
+
+Data agents. Text2SQL and data agent systems map natural lan-guage requests to executable queries through schema representa-tion, constrained generation, prompting, and agent collaboration [7, 13, 15, 18, 19, 21]. RAT-SQL jointly encodes schema relations and schema linking with relation aware attention [22]. RESDSQL then separates schema linking from SQL skeleton parsing to re-duce interference between the two decisions [12]. RSL-SQL further strengthens online schema linking through bidirectional pruning and contextual augmentation [5]. To resolve ambiguity not cap-tured by static schema context, APEX-SQL uses agentic exploration to test hypotheses against observed data [4]. For complex requests, AV-SQL decomposes query generation into agentic views before planning, generation, and revision [14]. These methods primarily optimize an agent’s online workflow and obtain context during individual requests, whereas Subtext constructs, routes, and main-tains source grounded knowledge offline so that it can be reused across diverse data agents. 
+
+## 7 Conclusion 
+
+We presented Subtext, a knowledge base that bridges the semantic gap between enterprise data warehouses and data agents by de-riving augmented metadata from ad hoc SQL, profiling data from column values, and lineage data from production SQL. Rather than exposing all context indiscriminately, Subtext delivers concise semantic text tailored to each workflow stage and refreshes records via selective recomputation as underlying evidence shifts. Exten-sive benchmark evaluations and production deployment on WeData show that Subtext improves execution accuracy across diverse data agents while keeping maintenance tractable across evolving enterprise warehouses. 
+
+## References            
+
+> [1] Ricardo Baeza-Yates and Alessandro Tiberi. 2007. Extracting Semantic Relations from Query Logs. In Proceedings of the 13th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining . 76–85. doi:10.1145/1281192.1281204 [2] Peter Buneman, Sanjeev Khanna, and Wang-Chiew Tan. 2001. Why and Where: A Characterization of Data Provenance. In Database Theory – ICDT 2001 . 316–330. doi:10.1007/3-540-44503-X_20 [3] Diego Calvanese, Giuseppe De Giacomo, Domenico Lembo, Maurizio Lenzerini, Antonella Poggi, Mariano Rodriguez-Muro, Riccardo Rosati, Marco Ruzzi, and Domenico Fabio Savo. 2011. The MASTRO System for Ontology-Based Data Access. Semantic Web 2, 1 (2011), 43–53. doi:10.3233/SW-2011-0029 [4] Bowen Cao, Weibin Liao, Yushi Sun, Dong Fang, Haitao Li, and Wai Lam. 2026. APEX-SQL: Talking to the Data via Agentic Exploration for Text-to-SQL. In
+> Proceedings of the 32nd ACM SIGKDD Conference on Knowledge Discovery and Data Mining . 234–244. doi:10.1145/3770855.3818075 [5] Zhenbiao Cao, Yuanlei Zheng, Zhihao Fan, Xiaojin Zhang, Wei Chen, and Xiang Bai. 2024. RSL-SQL: Robust Schema Linking in Text-to-SQL Generation. arXiv preprint arXiv:2411.00073 (2024). 12
+
+Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData 
+
+[6] Raul Castro Fernandez, Ziawasch Abedjan, Famien Koko, Gina Yuan, Samuel Madden, and Michael Stonebraker. 2018. Aurum: A Data Discovery System. In 
+
+2018 IEEE 34th International Conference on Data Engineering (ICDE) . 1001–1012. doi:10.1109/ICDE.2018.00094 [7] Xuemei Dong, Chao Zhang, Yuhang Ge, Yuren Mao, Yunjun Gao, Lu Chen, Jinshu Lin, and Dongfang Lou. 2023. C3: Zero-Shot Text-to-SQL with ChatGPT. arXiv preprint arXiv:2307.07306 (2023). [8] Mahdi Esmailoghli, Jorge-Arnulfo Quiané-Ruiz, and Ziawasch Abedjan. 2022. MATE: Multi-Attribute Table Extraction. Proceedings of the VLDB Endowment 
+
+15, 8 (2022), 1684–1696. doi:10.14778/3529337.3529353 [9] Jie Jiang, Haining Xie, Siqi Shen, Yu Shen, Zihan Zhang, Meng Lei, Yifeng Zheng, Yang Li, Chunyou Li, Danqing Huang, Yinjun Wu, Wentao Zhang, Bin Cui, and Peng Chen. 2025. SiriusBI: A Comprehensive LLM-Powered Solution for Data Analytics in Business Intelligence. Proceedings of the VLDB Endowment 18, 12 (2025), 4860–4873. doi:10.14778/3750601.3750610 [10] Aamod Khatiwada, Grace Fan, Roee Shraga, Zixuan Chen, Wolfgang Gatterbauer, Renée J. Miller, and Mirek Riedewald. 2023. SANTOS: Relationship-Based Se-mantic Table Union Search. Proceedings of the ACM on Management of Data 1, 1 (2023), 1–25. doi:10.1145/3588689 [11] Fangyu Lei, Jixuan Chen, Yuxiao Ye, Ruisheng Cao, Dongchan Shin, Hongjin Su, Zhaoqing Suo, Hongcheng Gao, Wenjing Hu, Pengcheng Yin, Victor Zhong, Caiming Xiong, Ruoxi Sun, Qian Liu, Sida I. Wang, and Tao Yu. 2025. Spider 2.0: Evaluating Language Models on Real-World Enterprise Text-to-SQL Workflows. In Proceedings of the 13th International Conference on Learning Representations .28691–28735. [12] Haoyang Li, Jing Zhang, Cuiping Li, and Hong Chen. 2023. RESDSQL: Decoupling Schema Linking and Skeleton Parsing for Text-to-SQL. Proceedings of the AAAI Conference on Artificial Intelligence 37, 11 (2023), 13067–13075. doi:10.1609/aaai. v37i11.26535 [13] Xi Victoria Lin, Richard Socher, and Caiming Xiong. 2020. Bridging Textual and Tabular Data for Cross-Domain Text-to-SQL Semantic Parsing. In Findings of the Association for Computational Linguistics: EMNLP 2020 . 4870–4888. doi:10.18653/ v1/2020.findings-emnlp.438 [14] Minh Tam Pham, Trinh Pham, Tong Chen, Hongzhi Yin, Quoc Viet Hung Nguyen, and Thanh Tam Nguyen. 2026. AV-SQL: Decomposing Complex Text-to-SQL Queries with Agentic Views. arXiv preprint arXiv:2604.07041 (2026). [15] Mohammadreza Pourreza and Davood Rafiei. 2023. DIN-SQL: Decomposed In-Context Learning of Text-to-SQL with Self-Correction. Advances in Neural Information Processing Systems 36 (2023), 36339–36348. [16] El Kindi Rezig, Lei Cao, Michael Stonebraker, Giovanni Simonini, Wenbo Tao, Samuel Madden, Mourad Ouzzani, Nan Tang, and Ahmed K. Elmagarmid. 2019. Data Civilizer 2.0: A Holistic Framework for Data Preparation and Analytics. 
+
+Proceedings of the VLDB Endowment 12, 12 (2019), 1954–1957. doi:10.14778/ 3352063.3352108 [17] Mariano Rodríguez-Muro, Roman Kontchakov, and Michael Zakharyaschev. 2013. Ontology-Based Data Access: Ontop of Databases. In The Semantic Web – ISWC 2013 . 558–573. doi:10.1007/978-3-642-41335-3_35 [18] Ohad Rubin and Jonathan Berant. 2021. SmBoP: Semi-Autoregressive Bottom-Up Semantic Parsing. In Proceedings of the 2021 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Tech-nologies . 311–324. doi:10.18653/v1/2021.naacl-main.29 [19] Torsten Scholak, Nathan Schucher, and Dzmitry Bahdanau. 2021. PICARD: Parsing Incrementally for Constrained Auto-Regressive Decoding from Language Models. In Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing . 9895–9901. doi:10.18653/v1/2021.emnlp-main.779 [20] Vladislav Shkapenyuk, Divesh Srivastava, Theodore Johnson, and Parisa Ghane. 2025. Automatic Metadata Extraction for Text-to-SQL. arXiv preprint arXiv:2505.19988 (2025). [21] Bing Wang, Changyu Ren, Jian Yang, Xinnian Liang, Jiaqi Bai, LinZheng Chai, Zhao Yan, Qian-Wen Zhang, Di Yin, Xing Sun, and Zhoujun Li. 2025. MAC-SQL: A Multi-Agent Collaborative Framework for Text-to-SQL. In Proceedings of the 31st International Conference on Computational Linguistics . 540–557. [22] Bailin Wang, Richard Shin, Xiaodong Liu, Oleksandr Polozov, and Matthew Richardson. 2020. RAT-SQL: Relation-Aware Schema Encoding and Linking for Text-to-SQL Parsers. In Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics . 7567–7578. doi:10.18653/v1/2020.acl-main.677 [23] Yi Zhang and Zachary G. Ives. 2019. Juneau: Data Lake Management for Jupyter. 
+
+Proceedings of the VLDB Endowment 12, 12 (2019), 1902–1905. doi:10.14778/ 3352063.3352095 [24] Erkang Zhu, Dong Deng, Fatemeh Nargesian, and Renée J. Miller. 2019. JOSIE: Overlap Set Similarity Search for Finding Joinable Tables in Data Lakes. In 
+
+Proceedings of the 2019 International Conference on Management of Data . 847–864. doi:10.1145/3299869.3300065 [25] Yizhang Zhu, Liangwei Wang, Chenyu Yang, Xiaotian Lin, Boyan Li, Wei Zhou, Xinyu Liu, Zhangyang Peng, Tianqi Luo, Yu Li, Chengliang Chai, Chong Chen, Shimin Di, Ju Fan, Ji Sun, Nan Tang, Fugee Tsung, Jiannan Wang, Chenglin Wu, Yanwei Xu, Shaolei Zhang, Yong Zhang, Xuanhe Zhou, Guoliang Li, and Yuyu Luo. 2025. A Survey of Data Agents: Emerging Paradigm or Overstated Hype? 
+
+arXiv preprint arXiv:2510.23587 (2025). 
+
+## A Metric Formulations 
+
+This appendix details the schema linking metrics, execution accu-racy, and metadata quality evaluation setup used in Sections 5.1 and 5.3. 
+
+Schema Linking Metrics. Let D = {𝑞 1, . . . , 𝑞 𝑁 } be the evalu-ation set and let T be the candidate table pool. For each ques-tion 𝑞 𝑖 , let ˆ 𝑇 𝑖 ⊆ T denote the set of tables predicted by the agent. A question may admit multiple gold configurations, so we write 
+
+G𝑖 = {𝐺 (1) 
+
+> 𝑖
+
+, . . . , 𝐺 (𝐾 𝑖 ) 
+
+> 𝑖
+
+} for the gold table sets annotated for 𝑞 𝑖 , with 
+
+𝐾 𝑖 ≥ 1 and 𝐺 (𝑘 ) 
+
+> 𝑖
+
+≠ ∅. For a predicted set ˆ 𝑇 𝑖 and a gold configuration 
+
+𝐺 (𝑘 ) 
+
+> 𝑖
+
+, precision and recall are 
+
+𝑃 (𝑘 ) 
+
+> 𝑖
+
+= | ˆ𝑇 𝑖 ∩ 𝐺 (𝑘 ) 
+
+> 𝑖
+
+|| ˆ𝑇 𝑖 | , 𝑅 (𝑘 ) 
+
+> 𝑖
+
+= | ˆ𝑇 𝑖 ∩ 𝐺 (𝑘 ) 
+
+> 𝑖
+
+||𝐺 (𝑘 ) 
+
+> 𝑖
+
+| ,
+
+where 𝑃 (𝑘 ) 
+
+> 𝑖
+
+= 0 when ˆ 𝑇 𝑖 = ∅. Gold configurations encode alter-native valid analysis plans, so each question is scored against its best matching configuration. Following multi-reference evaluation, every per-question score takes the maximum over the annotated configurations, 
+
+𝑃 𝑖 = max  
+
+> 1≤𝑘 ≤𝐾 𝑖
+
+𝑃 (𝑘 ) 
+
+> 𝑖
+
+, 𝑅 𝑖 = max  
+
+> 1≤𝑘 ≤𝐾 𝑖
+
+𝑅 (𝑘 ) 
+
+> 𝑖
+
+.
+
+This rule does not penalize a solution that follows a different an-notated plan, and it never rewards a prediction that matches no configuration. When 𝐾 𝑖 = 1, both scores reduce to the single-configuration case. SRR is the fraction of questions whose gold tables are retrieved in full, SRR = 1
+
+𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+
+⊮[𝑅 𝑖 = 1] ,
+
+where ⊮[·] is the indicator function. NSR and NSP average the per-question recall and precision over the evaluation set, and NSF is their harmonic mean, NSR = 1
+
+𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+
+𝑅 𝑖 , NSP = 1
+
+𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+
+𝑃 𝑖 , NSF = 2 NSR · NSP NSR + NSP .
+
+All four metrics lie in [0, 1] and are reported in percent. SRR is the strictest measure, since a single missing table voids the entire question, whereas NSR and NSP characterize recall and precision separately and NSF summarizes their trade-off. The same definitions apply at the field level by replacing tables with fully qualified fields, each identified by a table name plus a field name. 
+
+Execution Accuracy. Let 𝑟 𝑖 be the agent’s predicted result for question 𝑞 𝑖 . A question is answered correctly when the predicted result contains the core information of the reference result of at least one gold configuration, EX = 1
+
+𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+
+⊮[︂ ∃ 𝑘 ≤ 𝐾 𝑖 : 𝑟 𝑖 ≡ 𝑟 (𝑘 )
+
+> 𝑖
+
+]︂ ,
+
+where 𝑟 (𝑘 ) 
+
+> 𝑖
+
+is the stored reference result of configuration 𝐺 (𝑘 ) 
+
+> 𝑖
+
+, and 
+
+≡ denotes result equivalence under the Spider 2.0 Lite evaluation protocol: both the predicted result and the reference result are exported as CSV files, and the protocol checks that the predicted 
+
+13 Wang et al. 
+
+CSV contains the core information of the reference CSV without enforcing column order or penalizing additional columns. We apply this protocol to both benchmarks. 
+
+Metadata Quality Evaluation. The metadata quality study in Table 3 (Section 5.3) uses 124 queries written by analysts over 215 tables, disjoint from WeSQL, in which each table and field carries a manually written description of its business semantics. These descriptions serve as reference annotations and are masked during metadata generation. Cosine similarity is computed between the generated and reference descriptions using Qwen3-8B-Embedding representations. Historical SQL produces no descriptions and there-fore has no cosine similarity. 
+
+## B Detailed Instructions 
+
+Mapping Individual Queries. The Map stage annotates the busi-ness semantics of the queried table and its referenced columns from each ad hoc SQL query, as described in Section 4.1. The prompt receives a single ad hoc SQL query on the target table, the schema metadata, and general knowledge covering the business background and domain terminology. Figure 12 shows the instructions given to the Map model, which cover the two sequential steps, the constraint that inference stays within the given evidence, and the required output fields. 
+
+Synthesizing Local Descriptions. The Reduce stage synthesizes the local descriptions of all queries on a table into its augmented metadata, as described in Section 4.1. The prompt receives the database background knowledge, the raw schema metadata with its column comments, and the collection of local descriptions produced by the Map stage. Figure 13 shows the instructions given to the Reduce model, which cover the two sequential steps, the constraint that inference stays within the given evidence, and the required output fields. The full record includes table aliases, usage notes, and recording granularity when supported by the queries; before delivery to schema linking, these auxiliary fields are trimmed during payload selection (Section 4.2). 
+
+Schema-Only Metadata Generation. For tables without associ-ated ad hoc SQL, such as newly admitted tables on WeData and all tables in Spider 2.0 Lite, the Map-Reduce pipeline has no behav-ioral evidence to synthesize, so we infer column semantics directly from raw schemas, as described in Sections 4.1 and 5.2. The prompt receives only the raw schema metadata of the target table, compris-ing the database name, table name, table comment, and all native columns with their original comments. It explains every native column in a concise business phrase (in Chinese on WeData and adapted to English for Spider 2.0 Lite), taking the explanation from the raw comment when present and clear and otherwise inferring it from the column name, table metadata, and database context. Figure 14 shows the instructions given to the annotation model, which enforce complete coverage of all native columns, require stat-ing business meanings rather than literal translations for measure columns, leave uninterpretable names blank instead of guessing, and emit a plain-text record. 
+
+Example Profiling Record. The profiling stage records a compact value profile for each column, as described in Section 4.1. Figure 15 shows one profiling record from a trade order table, which covers four semantic types. An identifier is reported by its distinct and missing values, a temporal column stored as a string is reported together with its recognized source format, a categorical column is reported by frequent values and their proportions, and a numeric column is reported by its range, central tendency, quantiles, and a histogram. The record shows the complete statistics computed by the profiler; before delivery to the agent, the components selected in Section 4.2 are rendered into text by a deterministic template. 
+
+Mining Lineage from Production SQL. The lineage prompt ex-tracts the calculation logic of a production query from the structure verified by the AST parser, as described in Section 4.1. The prompt receives one production SQL query, the structural skeleton in which aliases are bound to their source tables, and the metadata context of the target and candidate source tables. Figure 16 shows the in-structions given to the lineage model, which cover the requirement that no intermediate computation node is skipped during analysis, the structural and semantic dimensions of every transformation, and the sections of the plain-text lineage summary, whose output keeps only the final expression of each metric. 
+
+Lineage Quality Audit. To evaluate lineage quality in Table 4 (Section 5.3), three LLMs serve as independent judges (GLM-5.2, DeepSeek-V4 Pro, and Claude-Opus-4.8), each scoring every record once per dimension on a 0–100 scale from the production SQL, target and candidate source metadata, and audited lineage record. 
+
+Field Logic scores lineage accuracy (40: physical tracing 20, for-mula extraction 20), classification and business mapping (30: di-mension/metric split 10, business semantics 20), and parsing com-pleteness (30: field coverage 30). Source Topology uses a parallel 40/30/30 rubric: path completeness across multilevel CTEs and nested subqueries (40), join topology accuracy for join types and conditions (30), and transformation logic mapping for filters and business meanings (30). Figure 17 shows the Field Logic judge in-structions, including scoring rules, manual-review escalation for incomplete or unresolvable evidence, grade boundaries, and JSON output; Source Topology shares the same template with its 40/30/30 rubric. Scores of 80–100, 60–79, and below 60 map to Good , Fair ,and Bad , reported only when all three judges agree. Disagreed or escalated records are adjudicated manually as Manual Pass or Man-ual Fail . In the average score, agreed records receive the mean of the three judges’ scores, while Manual Pass and Manual Fail receive 60 and 0 points, respectively. 
+
+> 14
+
+Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData You are an expert in metadata knowledge mining, and you annotate the business semantics of a table and its columns from a single ad-hoc SQL query, since raw metadata comments are often missing or vague. # Inputs The input consists of one ad-hoc SQL query on the target table, the schema metadata of that table, and general knowledge covering the business background. The query records how users access the table through selected fields, filter predicates, and join relations. # Workflow The prompt is decomposed into two sequential steps. - Parse the syntactic structure of the SQL query and identify its analytical intent together with the referenced tables and columns. - Infer the business semantics from that structure, without inventing information beyond the given evidence, and produce one summary description for the queried table that states its content, the business entity it records, and its recording granularity, together with one description for every referenced column that states its business meaning and analytical role. # Output Return a JSON object with the following key fields. {"analytical_intent": "...", "table_description": "...", "recording_granularity": "...", "columns": [ {"column_name": "...", "column_description": "...", "related_keys": ["..."] }, …]}
+
+Mapping Individual Queries 
+
+Figure 12: Instructions used by the Map model for semantic annotation. Synthesizing Local Descriptions You are an expert in metadata knowledge mining, and you synthesize the local descriptions extracted from all ad-hoc SQL queries on a table into the augmented metadata of that table, since its raw comments are often missing or vague. # Inputs The input consists of the database background, the raw schema metadata of the target table with its raw column comments, and the collection of local descriptions produced from each ad-hoc SQL query. Each local description records the analytical intent of the query, the table description and recording granularity it implies, and the columns it references with their meanings and related keys. # Workflow The prompt is decomposed into two sequential steps. - Aggregate the local descriptions. Retain the fields of the raw schema, keep every column name unchanged, and gather the local descriptions that different queries give for the same column. When a column serves different roles across queries (e.g., both a filter condition and a join key), retain all of them; when local descriptions conflict, resolve them against the database background and valid raw column comments, or fall back to the meaning supported by the majority of queries when raw comments are missing. - Synthesize the semantic descriptions from the behavioral evidence in the SQL queries, without inventing information beyond the given evidence. The table description states the content of the table, the business entity it records, and its typical use, while each column description unifies the local meanings of the column into one business meaning and analytical role, such as a dimension or a measure, together with the join keys it relates to. The analytical intents of the queries are aggregated into query examples. # Output Write the augmented metadata as a text record that covers the table and its columns, with the following content. - The original table name and each original column name, kept unchanged. - The recording granularity and the table description. - For every column, one description that states its business meaning and analytical role, together with the join keys it relates to. - Query examples, written as natural-language requests that users may pose against the table, aggregated from the analytical intents of the queries. - Aliases of the table and usage notes that warn about common pitfalls, if supported by the queries. 
+
+Synthesizing Local Descriptions 
+
+Figure 13: Instructions used by the Reduce model for metadata synthesis. 
+
+15 Wang et al. You are a metadata business analyst, and you explain the native columns of a table in business terms. 
+
+# Workflow 
+
+The prompt is decomposed into two sequential steps. 
+
+- Identify the target database and the target table from the given metadata, and take all native columns that the metadata reco rds for the table, 
+
+together with their comments. 
+
+- Explain each column in one short Chinese phrase. Take the explanation from the column comment when it is present and clear; o therwise 
+
+infer it from the column name, the table name, the table comment, and the database context. 
+
+# Rules 
+
+- List every native column of the table. Never omit a column because the list is long. 
+
+- Keep each explanation short and literal, and do not describe the usage of the column. 
+
+- For a column that carries a business measure, state its business meaning rather than a literal translation. 
+
+- Leave the explanation empty for a name that cannot be interpreted, instead of inventing a meaning. 
+
+# Output 
+
+Return the result as plain text that contains the following content. 
+
+- The name of the target database and the name of the target table. 
+
+- One line for every native column of the table, in the order in which the columns are defined, written as the column name foll  owed by its short 
+
+explanation. 
+
+Prompt  Template  of  Schema -only  Augmented  Metadata 
+
+Figure 14: Instructions used by the annotation model for schema-only metadata generation. {   
+
+> "table_name": "dwd_trade_order_detail_di",
+> "columns": [
+> {
+> "column_name": "user_id",
+> "source_dtype": "int64",
+> // distinct and missing values, no statistical measures
+> "semantic_type": "identifier",
+> "distribution": { "unique_num": 512308, "missing_num": 0, ... },
+> // representative values for literal formats in predicates
+> "samples": [1000123456, ...]
+> },
+> {
+> "column_name": "create_time",
+> "source_dtype": "string",
+> "semantic_type": "temporal", // observed range and recognized source format
+> "distribution": {
+> "earliest": "2026-01-01 00:00:00.000",
+> "latest": "2026-09-21 23:59:59.000",
+> "date_format": "yyyyMMddHHmmss"
+> },
+> "samples": ["20260101143012", ...]
+> },
+> {
+> "column_name": "item_category",
+> "source_dtype": "string",
+> "semantic_type": "category", // frequent values and proportions
+> "distribution": {
+> "categories": [{ "name": "electronics", "ratio": 0.42 },
+> { "name": "apparel", "ratio": 0.31 }, ...] },
+> "samples": ["electronics", ...]
+> },
+> {
+> "column_name": "pay_amount",
+> "source_dtype": "double",
+> "semantic_type": "numeric", // range, quantiles, and histogram
+> "distribution": {
+> "min": 0.01,
+> "max": 89999.0,
+> "mean": 268.4,
+> "quantiles": { "50%": 128.0, ... },
+> "histogram": [{ "min": 10.0, "max": 100.0, "count": 902145 }, ...]
+> },
+> "samples": [19.9, 268.0, ...]
+> }
+> ]
+> }
+
+Example Profiling Record 
+
+Figure 15: An example profiling record produced for a trade order table. 
+
+16 Subtext : Condensing and Serving Knowledge for Data Agents at Tencent WeData You are a data warehouse lineage analyst. Given a production SQL query together with its verified structural skeleton  , the metadata context of the target and 
+
+candidate source tables, produce a lineage summary in plain text. 
+
+# Analysis rules 
+
+- Trace the data flow without skipping any node. Every physical table, view, common table expression, and subquery is an indepe nde nt node, and both the site 
+
+where it is defined and the site where it is referenced are recorded. 
+
+- Resolve each node along the flow, covering its type, its join type and join conditions with the previous node, the filters it  ap plies together with the business 
+
+meaning of each filter, the fields it contributes classified by use as output, join, filter, grouping, ordering, or partition  , a nd the operations it performs such as window 
+
+functions, aggregations, sorting, and conditional expressions. 
+
+- Cover both dimensions of every transformation. The structural dimension gives the origin, the join type, and the expression o  f e ach target element, while the 
+
+semantic dimension explains in natural language what the transformation does in business terms, for example that refunded ord  ers  are excluded so that the gross 
+
+merchandise volume stays accurate. 
+
+# Output 
+
+Write plain text that answers what a query writer must settle before writing a join or an aggregation, organized in four part  s. 
+
+## <target table> 
+
+### Data scope row granularity, filters built into the table, physical sources .
+
+### Join keys equality keys, renamed mappings, alignment on time or partition keys .
+
+### Dimension fields field, provenance as pass -through, renamed, or conditional .
+
+### Metric fields field, final -level expression, granularity at which it is formed .
+
+# Constraints 
+
+- Keep the final expression of a metric instead of expanding intermediate nodes, and state the granularity at which each metric  is  formed .
+
+- Expose every rename, since a downstream writer cannot otherwise match a local field to its source. 
+
+- List the filters already built into the table, since a downstream reader cannot recover them from the data. 
+
+- Warn when a field name contradicts the lineage, and mark uncertain upstream semantics as suspected rather than inventing an e xplanation. 
+
+Lineage  Data  Construction 
+
+Figure 16: Instructions used by the lineage model for extraction from production SQL. You  are  a senior  data  governance  expert  and  SQL  auditor . Given  the  original  SQL  with  its  metadata,  plus  the  generated  lineage  data, 
+
+audit  and  score  the  generated  results .
+
+# Scoring  rules 
+
+Lineage  accuracy  (40 )
+
+- Physical  tracing  (20 ). Whether  the  generated  lineage  matches  the  SQL .
+
+- Formula  extraction  (20 ). Whether  the  extracted  SQL  formula  fragment  is  broadly  accurate .
+
+Classification  and  business  mapping  (30 )
+
+- Dimension  and  metric  split  (10 ). Whether  dimensions  and  metrics  are  grouped  into  roughly  the  right  categories .
+
+- Business  semantics  (20 ). Whether  the  descriptions  are  broadly  accurate .
+
+Parsing  completeness  (30 )
+
+- Field  coverage  (30 ). Whether  every  field  of  the  target  table  is  covered  by  the  generated  lineage  data,  with  no  field  omitted  and  no 
+
+field  invented  that  the  SQL  does  not  contain .
+
+# Manual  review 
+
+Escalate  the  case  to  manual  review  instead  of  assigning  a grade  when  the  audit  cannot  be  completed  from  the  given  evidence . This 
+
+applies  when  the  SQL,  the  schema  metadata,  or  the  lineage  record  is  incomplete ; when  the  SQL  cannot  be  resolved,  as  with 
+
+dynamic  statements,  user  defined  functions  whose  bodies  are  unavailable,  or  aliases  that  cannot  be  bound  to  a source ; and  when  the 
+
+lineage  references  tables  or  fields  that  the  schema  does  not  contain . Do  not  guess  a score,  and  record  the  reason  that  blocks  the  audit .
+
+# Output  format 
+
+Return  one  JSON  object  reporting  the  target  table,  an  overall  score  with  a grade,  scores  for  the  three  dimensions  above,  a list  of 
+
+audit  details,  and  improvement  suggestions . The  grade  is  good  for  80  and  above,  fair  for  60  to  79 , and  bad  below  60 . When  the  case 
+
+is  escalated,  the  grade  is  manual  review,  the  numeric  scores  are  omitted,  and  the  audit  details  state  the  reason  that  blocks  the  audit .
+
+## Lineage Quality Auditor 
+
+Figure 17: Instructions used by the judge model for lineage quality audit ( Field Logic rubric; Source Topology uses the same template with its parallel 40/30/30 rubric). 
+
+> 17 Wang et al.
+
+## C Online Evaluation Protocol 
+
+This appendix details the evaluation protocol used in Section 5.6. 
+
+Layered Judging. A session trace is divided into tool units, each pairing one model generation with the tool execution that follows it. The judge assesses tool units in order, and each assessment receives a bounded summary of the preceding units, so that drifting metric conventions, repeated ineffective executions, and unrecovered fail-ures remain visible. Unit assessments are then aggregated into five dimensions, namely SQL generation, Python analysis, chart anal-ysis, tool observation, and answer grounding. Answer grounding checks whether each statement in the final answer is supported by tool outputs and whether the answer is internally consistent. Dimensions that do not apply to a request are excluded rather than penalized. The overall assessment consumes the dimension con-clusions together with the user request and the final answer, and produces an overall score on a 0 to 5 scale along with four com-ponent scores for answer consistency, data logic, evidence quality, and reliability. 
+
+Verdict Rule. A deterministic rule separates final status labeling from LLM scoring: a session is labeled a failure when its overall score falls below a configured failure threshold, labeled normal oth-erwise, and labeled undetermined when no valid score is available. 
+
+Manual Verification. Annotators inspect each selected session against its raw trace, including the executed SQL, the intermediate results, and the final answer, and determine whether the answer satisfies the request. Sessions are drawn from one day of traffic across the five score bands shown in Figure 11: all sessions in the two lower bands ( < 3.0 and [3.0, 3.5)) are inspected, and 30 sessions are randomly sampled from each of the three higher bands ([3.5, 4.0), [4.0, 4.5), and [4.5, 5.0]). All sessions are judged under the same criterion regardless of their scores. 
+
+## D Maintenance Details 
+
+This appendix details the maintenance procedures summarized in Section 4.3. 
+
+Similarity Filter. The filter implements the similarity defined in Section 4.3 with the following details. Truncated statements and statements that reference no column of the table are discarded be-fore comparison. Normalization lowercases the statement, removes comments, and collapses whitespace; numeric literals and string literals that match common date and time formats (e.g., 20260601 ,
+
+2026-06-01 , and 2026-06-01 00:00:00 ) are replaced by a place-holder, and the remaining string literals are kept verbatim. Tokens are obtained by a lexical scan, so dialect-specific statements are compared without a full parser. Column references are resolved by matching identifiers, after stripping table and alias qualifiers, against the column names of the table schema. Each comparison is a set operation on short token lists and is negligible compared with a single LLM call. Numeric codes such as status = 1 are masked as well, because the full categorical domain of such columns is recorded by profiling, so a class only needs to capture how columns are combined. During the weekly maintenance of a hot table, each statement in the latest 30-day window is compared with the repre-sentatives of the most recent construction, and a statement whose similarity to every stored representative falls below 𝜃 = 0.8 forms a new class and marks the table for recomputation. 
+
+Profiling Probe. Triggered lazily when a user query accesses a ta-ble whose profile has not been refreshed for more than 30 days, the probe reads the latest 50,000 rows of the newest partition. A viola-tion is reported when a temporal value does not match the recorded format template, a categorical value falls outside the recorded do-main, or, for any non-zero numeric value 𝑥 , its order of magnitude 
+
+⌊log 10 |𝑥 |⌋ falls outside the range recorded for the column. 
+
+Lineage Hash. A template hash is computed over the template text of each production statement that writes the table, prior to sub-stituting scheduling variables such as ${bizdate} , and the hashes are stored per statement so that a change to one statement regen-erates only its own record. A pushed DDL change regenerates all lineage records of the table regardless of the hashes, because added or removed columns can alter source paths, transformation logic, and derived field semantics. 
+
+Refresh Queue. Recomputation requests are queued in the order of (1) urgent requests from business teams, (2) new tables and DDL changes, and (3) routine class changes. Batch work is shifted toward off-peak capacity under a tidal schedule. Urgent requests preempt the current batch and are monitored against an hourly service level objective: an alert is raised when a request remains incomplete after one hour and escalated after two hours. After a record is regenerated, the system replaces its stored class set or template hash and records the refresh time.

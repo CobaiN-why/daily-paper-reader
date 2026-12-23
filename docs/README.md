@@ -4,24 +4,24 @@
     <a class="dpr-home-notice-tutorial" href="#/tutorial/README">使用教程 <span aria-hidden="true">›</span></a>
   </div>
   <div class="dpr-home-notice-entry">
-    <time class="dpr-home-notice-date" datetime="2026-10-05">10.05</time>
+    <time class="dpr-home-notice-date" datetime="2026-12-01">12.01</time>
     <div>
-      <strong class="dpr-home-notice-entry-title">medRxiv 自动更新已恢复</strong>
-      <span class="dpr-home-notice-entry-summary">修复超长摘要导致的向量生成失败，维护任务现会限制单条 embedding 文本长度并分片写入。受影响范围已重新同步，公开读取、关键词检索与语义检索均已验证。</span>
+      <strong class="dpr-home-notice-entry-title">精读生成容错升级，拦截「假绿」空壳发布</strong>
+      <span class="dpr-home-notice-entry-summary">修复 Summary 模型配置异常导致任务报绿但精读全文 0 篇生成的故障：新增向 Step 4 可用密钥/模型的自动回退，未产出精读正文的论文将真实降级至速读区，并在全批精读生成失败时报错拦截，不再静默发布空壳精读。</span>
     </div>
   </div>
   <div class="dpr-home-notice-entry">
-    <time class="dpr-home-notice-date" datetime="2026-09-16">09.16</time>
+    <time class="dpr-home-notice-date" datetime="2026-11-30">11.30</time>
     <div>
-      <strong class="dpr-home-notice-entry-title">日报跨日重复推荐已修复</strong>
-      <span class="dpr-home-notice-entry-summary">历史推荐现按原始召回标签与 arXiv 论文标识去重，暂停词条不再参与评分；同一专题次日不会重复推荐相同论文。已有历史页面保留，不自动删除。</span>
+      <strong class="dpr-home-notice-entry-title">论文页 AI 对话优化：思考过程可折叠、回复不再被遮挡</strong>
+      <span class="dpr-home-notice-entry-summary">修复思考过程无法折叠的问题，点击按钮或标题栏即可展开/收起，正文开始输出时自动折叠思考块；动态适配底部输入框高度并修复自动跟随滚动，流式回答不再被底部对话框挡住。</span>
     </div>
   </div>
   <div class="dpr-home-notice-entry">
-    <time class="dpr-home-notice-date" datetime="2026-09-09">09.09</time>
+    <time class="dpr-home-notice-date" datetime="2026-11-27">11.27</time>
     <div>
-      <strong class="dpr-home-notice-entry-title">90天/365天 arXiv 专题回溯</strong>
-      <span class="dpr-home-notice-entry-summary">支持分片召回、断点评审与分页查看，核心论文与待复核结果分开展示。DeepSeek 费用按实际用量计算，不下载全量 PDF。</span>
+      <strong class="dpr-home-notice-entry-title">侧边栏动效、未读筛选与阅读页/大礼包导读全面升级</strong>
+      <span class="dpr-home-notice-entry-summary">修复「全部/未读」切换与远端已读同步；日报与会议支持整行折叠动效及日报标题吸底可见，论文条目新增 Arxiv/会议年份徽标并支持搜索；同步升级大礼包三阶段导读、顶会优先排序及论文页排版与日报看板样式。</span>
     </div>
   </div>
   <div class="dpr-home-site-stats" data-dpr-site-stats hidden aria-live="polite">
@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-10-20 ~ 2026-10-29</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-14 ~ 2026-12-23</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 36 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 24 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>25</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>13</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-10-29 15:27:41 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 09:42:40 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,9 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>2026-10-20 至 10-29，共推荐 36 篇 AI 编程论文，其中精读 25 篇、速读 11 篇，重点涵盖代码文档生成、缺陷暴露测试、代码代理记忆与系统级性能优化。</p>
-<p>最值得关注的是：9.0 分的《Standards-Guided and Dependency-Aware Code-Level Documentation Generation》和《Enhancing Bug-Exposing Test Generation via Step-Level Credit Assignment and Self-Distillation from Valuable Failures》，它们分别聚焦规范驱动的代码文档生成，以及通过步骤级信用分配和自我蒸馏提升缺陷暴露测试生成。</p>
-<p>普通读者可先看这两篇精读论文，再扫一眼 MemDev-Bench 等速读论文，用来判断代码代理的记忆是否真的有用。</p>
+<p>12/14–12/23 共整理 24 篇 AI 论文，精读 13 篇、速读 11 篇，聚焦软件工程智能体与代码生成可靠性。最值得关注的是两项 9.0 分精读：长周期软件工程任务智能体，以及 LLM 代码生成中的结构感知不确定性与智能体路由。普通读者建议先读这两篇，再速览跨语言安全对齐、量化金融编码基准和遗留系统现代化三篇 8.0 分工作。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -80,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">25 篇</strong>
+    <strong class="dpr-home-dashboard-count">13 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Standards-Guided and Dependency-Aware Code-Level Documentation Generation">Standards-Guided and Dependency-Aware Code-Level Documentation Generation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Enhancing Bug-Exposing Test Generation via Step-Level Credit Assignment and Self-Distillation from Valuable Failures">Enhancing Bug-Exposing Test Generation via Step-Level Credit Assignment and Self-Distillation from Valuable Failures</span></li><li><span class="dpr-home-dashboard-paper-title" title="GenXR-Bench: Benchmarking Coding Agents for Interactive XR Development">GenXR-Bench: Benchmarking Coding Agents for Interactive XR Development</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Tasks to Projects: Long-Horizon Software Engineering Agents">From Tasks to Projects: Long-Horizon Software Engineering Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing">Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWE-sweep-GUI: Long-Horizon GUI Software Testing for Coding Agents">SWE-sweep-GUI: Long-Horizon GUI Software Testing for Coding Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>25</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>13</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -96,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="MemDev-Bench: Does Memory Help Code Agents?Benchmarking Memory Systems over Real Repository Histories">MemDev-Bench: Does Memory Help Code Agents?Benchmarking Memory Systems over Real Repository Histories</span></li><li><span class="dpr-home-dashboard-paper-title" title="From Code Generator to Engineering Companion: A Plant-aware Agent for PLC Programming">From Code Generator to Engineering Companion: A Plant-aware Agent for PLC Programming</span></li><li><span class="dpr-home-dashboard-paper-title" title="Benchmarking Coding Agents for System-Level Performance Optimization">Benchmarking Coding Agents for System-Level Performance Optimization</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SAEVoting: Auditable Feature-Level Cross-Lingual Safety Alignment via Sparse Autoencoders">SAEVoting: Auditable Feature-Level Cross-Lingual Safety Alignment via Sparse Autoencoders</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWE-Quant: Benchmarking Coding Agents on Real-World Quantitative Finance Tasks">SWE-Quant: Benchmarking Coding Agents on Real-World Quantitative Finance Tasks</span></li><li><span class="dpr-home-dashboard-paper-title" title="A Specification-Driven Framework for AI-Assisted Legacy Software Modernization: Understand, Modernize, Validate">A Specification-Driven Framework for AI-Assisted Legacy Software Modernization: Understand, Modernize, Validate</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>11</strong></span></div>
 </section>
@@ -110,6 +108,6 @@
   <div class="dpr-home-promo-meta">
     <span>QQ群 <strong>583867967</strong></span>
     <span class="dpr-home-promo-separator" aria-hidden="true">·</span>
-    <span>已有 <strong>1,491</strong> 人参与交流</span>
+    <span>已有 <strong>1,641</strong> 人参与交流</span>
   </div>
 </div>
