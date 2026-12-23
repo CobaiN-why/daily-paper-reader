@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-14 ~ 2026-12-23</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-23</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 24 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>13</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 09:42:40 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 23:55:11 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>12/14–12/23 共整理 24 篇 AI 论文，精读 13 篇、速读 11 篇，聚焦软件工程智能体与代码生成可靠性。最值得关注的是两项 9.0 分精读：长周期软件工程任务智能体，以及 LLM 代码生成中的结构感知不确定性与智能体路由。普通读者建议先读这两篇，再速览跨语言安全对齐、量化金融编码基准和遗留系统现代化三篇 8.0 分工作。</p>
+<p>今日围绕编码智能体的技能库与技能演化筛选了17篇论文，其中6篇精读、11篇速读，重点关注智能体如何借助可复用技能提升编程表现。最值得看的是两篇9.0分精读：《When Skill Libraries Help Coding Agents》给出技能库实战教训，《History-Aware and Scope-Constrained Skill Evolution for Coding Agents》则提出历史感知、范围受限的技能演化方法，另有速读论文涉及智能体代码审查的可行动性预测与显式上下文驱动开发。建议普通读者先读这两篇9分精读，抓住“技能何时有效、如何受控演化”的主线，再按自身场景挑选速读论文。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">13 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Tasks to Projects: Long-Horizon Software Engineering Agents">From Tasks to Projects: Long-Horizon Software Engineering Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing">Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWE-sweep-GUI: Long-Horizon GUI Software Testing for Coding Agents">SWE-sweep-GUI: Long-Horizon GUI Software Testing for Coding Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Skill Libraries Help Coding Agents: Lessons for Practice">When Skill Libraries Help Coding Agents: Lessons for Practice</span></li><li><span class="dpr-home-dashboard-paper-title" title="History-Aware and Scope-Constrained Skill Evolution for Coding Agents">History-Aware and Scope-Constrained Skill Evolution for Coding Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWELSP: Symbol-Indexed Navigation for Efficient Coding Agents">SWELSP: Symbol-Indexed Navigation for Efficient Coding Agents</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>13</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="SAEVoting: Auditable Feature-Level Cross-Lingual Safety Alignment via Sparse Autoencoders">SAEVoting: Auditable Feature-Level Cross-Lingual Safety Alignment via Sparse Autoencoders</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWE-Quant: Benchmarking Coding Agents on Real-World Quantitative Finance Tasks">SWE-Quant: Benchmarking Coding Agents on Real-World Quantitative Finance Tasks</span></li><li><span class="dpr-home-dashboard-paper-title" title="A Specification-Driven Framework for AI-Assisted Legacy Software Modernization: Understand, Modernize, Validate">A Specification-Driven Framework for AI-Assisted Legacy Software Modernization: Understand, Modernize, Validate</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Open Source to Industry: An Experience Report on Actionability Prediction for Agentic Code Reviews">From Open Source to Industry: An Experience Report on Actionability Prediction for Agentic Code Reviews</span></li><li><span class="dpr-home-dashboard-paper-title" title="Explicit Context-Driven Development: From Vibe Coding to Verifiable Workflows in AI-Augmented Software Engineering">Explicit Context-Driven Development: From Vibe Coding to Verifiable Workflows in AI-Augmented Software Engineering</span></li><li><span class="dpr-home-dashboard-paper-title" title="ACES: Specializing Query Engines with AI Agents under Assumption Contracts">ACES: Specializing Query Engines with AI Agents under Assumption Contracts</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>11</strong></span></div>
 </section>
