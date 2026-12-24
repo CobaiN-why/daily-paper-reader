@@ -1,0 +1,420 @@
+Title: Source-Level Static Performance Estimation Through Assembly-Supervised Learning
+
+URL Source: https://arxiv.org/pdf/2612.34470v1
+
+Published Time: Tue, 22 Dec 2026 06:20:44 GMT
+
+Number of Pages: 11
+
+Markdown Content:
+# Source-Level Static Performance Estimation Through Assembly-Supervised Learning 
+
+Lirong Yi, Gregory Gay, Philipp Leitner 
+
+Chalmers University of Technology and University of Gothenburg Gothenburg, Sweden {lirongy, philipp.leitner}@chalmers.se, greg@greggay.com 
+
+Abstract —AI coding agents write a growing share of code, and the code they generate is suspected to have performance problems more often than human-written code. Benchmarking every candidate an agent produces is too slow, and static analyzers such as llvm-mca , which estimate instructions per cycle (IPC) from compiled assembly, need code that compiles, which an agent’s drafts often do not. We ask whether a model can estimate the static IPC that llvm-mca reports from C source alone, as a fast performance signal for coding agents. Our approach uses assembly only during training: a contrastive loss aligns the representation of each function’s source with that of its own compiled assembly, and a regression loss links the representation to IPC. An instruction-aware tokenizer keeps each assembly opcode as one token, so more of each function fits into the encoder, and training on copies of functions with their declarations removed prepares the model for code that does not compile. On 344,364 C functions built from AnghaBench, assembly supervision raises the coefficient of determination R2
+
+(on log-transformed IPC) of a compact encoder from 0.593 to 0.759 compared with training on IPC labels alone, and it also improves the pretrained CodeBERT and UniXcoder encoders. The gains remain after test functions that nearly duplicate training functions are removed. On functions without their declarations, of which only 2.8% compile, the model reaches 
+
+R2 = 0 .660 . The compact encoder is about five times faster than the pretrained encoders and needs a tenth of their memory, making it cheap enough to call on every candidate. 
+
+Index Terms —software performance engineering, software performance estimation, source code representation, assembly supervision, contrastive learning 
+
+I. I NTRODUCTION 
+
+Software engineering practice increasingly shifts quality checks left , offering fast feedback by prioritizing practices such as quick unit testing over time-consuming end-to-end testing. Performance testing has, so far, mostly resisted this trend. Determining the efficiency of code changes is usually left to expensive benchmarking (or skipped entirely). Such time-consuming practices become more problematic as more and more code is written by AI coding agents. The code these agents produce is suspected to suffer from performance issues more often than human-written code [1], [2], and improving the performance of generated code has become an active research topic [3]. Agentic code generation is based on a generate-and-assess loop, and to produce efficient code, the system has to be able to assess each candidate edit, often for many candidates per task. This assessment must be fast and automatic, but benchmarking each candidate is slow and needs a complete program, representative workloads, and a test harness. A more promising way to provide performance feedback to agents is through static analyzers such as llvm-mca [4], uiCA [5], or OSACA [6]. These systems estimate how well code uses the processor from its compiled assembly. Such tools estimate, for example, instructions per cycle (IPC), the number of instructions a core completes per clock cycle. A low IPC points to long dependency chains, slow instructions, or contention for execution units. For a fixed instruction count and clock rate, run time falls as IPC rises [7]. On Skylake loop kernels with measured throughput, llvm-mca has a mean error of 12% and preserves the pairwise order of kernels with a Kendall rank correlation of 0.80 [5]. This order is what matters when choosing among candidate programs [8]. These analyzers are fast and need no workloads or test harnesses, but they do need code that compiles. However, agents would benefit from performance feedback even before compilation, e.g., when an agent compares several versions of a function or in the middle of a multi-file edit that does not build (yet). Such drafts refer to types, globals, and macros defined elsewhere in the project, which agents only see through a limited window of files and search results [9]. Analyzing these drafts would mean placing each into the project and rebuilding, assuming a working build exists at all. Setting one up is hard even for agents designed for this task: past research finds that such agents fail on part of the projects they are given [10], [11], and one of them, ExecutionAgent, needs 74 minutes on average to set up a project and run its tests [11]. A source-only estimate avoids these steps and is cheap enough to call on every candidate.                
+
+> 1static void dss_sp_add_pulses( int32_t *vector_buf,
+> 2const struct DssSpSubframe *sf)
+> 3{
+> 4int i;
+> 5for (i = 0; i < 7; i++)
+> 6vector_buf[sf->pulse_pos[i]] +=
+> 7(dss_sp_fixed_cb_gain [sf->gain] *
+> 8dss_sp_pulse_val [sf->pulse_val[i]] +
+> 90x4000) >> 15;
+> 10 }
+
+Fig. 1. A function excerpt from FFmpeg (libavcodec/dss_sp.c ). The 
+
+underlined names are declared elsewhere, so the excerpt does not compile on its own. llvm-mca reports an IPC of 1.58, which our model can estimate from the excerpt alone. 
+
+1arXiv:2612.34470v1 [cs.SE] 21 Dec 2026 Fig. 1 shows a function from FFmpeg as a candidate for an agentic coding system. The excerpt refers to a type, two arrays, and an integer type declared elsewhere. Without the external dependencies, compilation would fail, the analyzer has no input, and only the source text is available for use in predicting performance. Existing work leaves this gap open. Learned performance models such as Ithemal [12], GRANITE [13], PerfVec [14], and Concorde [15], as well as IR-based representations [16]– [18], need compiled code. Source-level predictors [19]–[22] learn from source text and labels alone and never see the instructions the compiler produced. In this study, we ask whether a model can be trained to estimate, from source alone, the performance that an analyzer would report for the compiled code. This is hard because the compiler, not the source, decides which instructions run, and code excerpts that look alike can compile into very different instruction streams. However, such a model could give agents cost-effective performance feedback during code generation. Our approach is based on a simple observation. Compiled assembly may be missing at prediction time, but is easy to produce as training data for a prediction model. We use assembly to guide training, while the model reads only the source code at prediction time. This setting is an example of learning using privileged information [23]. We train a source encoder with two signals. A contrastive loss teaches the encoder to pick out the assembly of its own function among the assemblies of other functions, which pushes it to encode what the compiler will produce. A regression loss links this encoding to IPC. We refer to this use of assembly during training as assembly supervision . Two further components support this design. An instruction-aware (IA) tokenizer maps each opcode to one token, so the model sees more of each function’s assembly. Training on copies of functions whose declarations have been removed then prepares the model for code that does not compile, like the example in Fig. 1. We evaluated our approach on a corpus of 344,364 C functions that we build from AnghaBench [24], a benchmark suite of approximately one million compilable C functions mined from open-source repositories. We use three encoders, a compact encoder trained from scratch and two pretrained code models, CodeBERT [25] and UniXcoder [26]. Assembly supervision improves all three encoders, and the gains hold after test functions that nearly duplicate training functions are removed. The benefit is largest for the compact encoder, whose coefficient of determination R2 rises from 0.593 to 0.759. Models trained with the IA tokenizer predict better than with a standard subword (BPE) tokenizer. Training also on copies of functions without their declarations lets the model reach R2 = 0 .660 on such test functions, although only 2.8% of them compile. Our code, corpus, trained models, and per-function predictions are available in a replication package 1.
+
+> 1https://github.com/EsmeYi/PerfEstimation
+
+II. B ACKGROUND AND RELATED WORK 
+
+Prior performance models fall into two groups by their input: compiled code, such as assembly, compiler IR, or execution traces, or source code. Our approach connects the two: compiled code serves as a training signal for a model that later reads only source. 
+
+A. Performance Models Requiring Compiled Code 
+
+Static analyzers estimate how a processor executes a se-quence of machine instructions. llvm-mca [4] uses the schedul-ing models of the LLVM compiler to estimate execution and resource use. OSACA [6] analyzes assembly kernels, includ-ing critical paths and loop-carried dependencies. uiCA [5] models basic-block throughput on recent Intel microarchi-tectures, and Facile [27] splits throughput prediction into analytical bottleneck models. BHive [8] provides hardware-measured basic-block throughput for validating such models, and DiffTune [28] learns llvm-mca parameters from these measurements. Learned models make similar predictions from training data. Ithemal [12] predicts basic-block throughput from assembly with a recurrent network, and GRANITE [13] uses a graph neural network over instruction dependencies. Other work learns representations from the compiler’s intermediate rep-resentation (IR) [16]–[18], [29]. PerfVec [14] derives pro-gram representations from execution traces, Concorde [15] combines analytical performance distributions with learned models, and PrETi [30] predicts execution time from features obtained by LLVM-based simulation. All of these approaches need assembly, IR, or traces when they make a prediction. For the function in Fig. 1, none of these approaches can produce an estimate, because the compiler stops before it emits any instructions. In this paper, llvm-mca plays a different role. It labels the training data, and the assembly it analyzes becomes a second training signal. 
+
+B. Performance Prediction from Source Code 
+
+A line of work predicts performance directly from source. Bonenfant et al. [19] estimate worst-case execution time from C source early in development. TEP-GNN [20] predicts the execution time of Java tests from flow-augmented syntax trees, and GFTrans [21] classifies C functions into four runtime cate-gories from control- and data-flow paths. Böck et al. [31] show that source-based performance comparison depends strongly on the task and domain. DeepTune [22] learns optimization decisions from raw source tokens. These models need only source at prediction time. In all of these approaches, however, the compiler’s decisions reach the model only through an assigned label, such as an execution time or a runtime category, and the model must infer from a single number per function what the compiler decided to do. The compiled code, which shows these decisions directly, is not used. 
+
+C. Compiled Code as Privileged Information 
+
+Learning using privileged information [23] trains a model using information that is available only during training so that 2(1) Training  (2) Prediction  (source only)            
+
+> C functions Si
+> s1s2··· sB
+> assembly Ai
+> compile
+> IA tokenizer
+> a1
+> a2
+> ⋮
+> aB
+> ℒalign : pick each function's
+> own assembly in the batch
+> IPC head
+> ℒIPC
+> IPC label yi
+> ti= log(1+ yi)
+> llvm-mca
+> new function
+> (may not compile)
+> Ridge readout
+> IPC estimate ŷ
+> Assembly
+> encoder
+> Source
+> encoder
+> Assembly
+> encoder
+> Source
+> encoder (frozen) Fig. 2. Overview of our approach. Training (left) uses each function’s assembly for the contrastive loss and its llvm-mca IPC for the regression loss; some training functions have their declarations removed. Prediction (right) uses only the frozen source encoder and a Ridge readout.
+
+the model improves with respect to the primary form of input it later sees. For example, ContraBin [32] trains binary represen-tations using source and comment encoders, and CLAP [33] aligns assembly with natural-language explanations. In both, the second view improves a model for binary analysis. In our study, the direction is reversed. Compiled code serves as the privileged view, and the model that benefits predicts performance from source. Our approach is based on representation learning for assem-bly. Asm2Vec [34] targets binary clone search, PalmTree [35] pretrains instruction embeddings, Nova [36] uses hierarchical attention and contrastive objectives for assembly generation and understanding, and LLM Compiler [37] pretrains lan-guage models on IR and assembly. Asm2Vec and PalmTree split each instruction into opcode and operand tokens rather than into subword pieces, and our IA tokenizer brings this instruction-level view to the input of a sequence encoder. General pretrained code encoders such as CodeBERT [25] and UniXcoder [26] can serve as the source side of this setup, and we use them as alternative encoders in our evaluation. 
+
+D. Partial Program Analysis 
+
+Partial program analysis [38] and CSnippex [39] recover missing types and declarations so that snippets can be analyzed or compiled. For performance, the use of such approaches is risky. To compile the function in Fig. 1, a tool would have to guess the definitions of a type, two arrays, and an integer type, and a wrong guess can change the instructions the compiler emits. Estimating performance directly from the incomplete source, as we attempt to in our work, avoids such guesses. III. P ERFORMANCE PREDICTION APPROACH 
+
+Our approach uses paired source and assembly representa-tions during training to learn a model that predicts IPC using only source as input. In this section, we describe the overall pipeline, joint training objective, assembly tokenizer, training for code that does not compile, and final prediction step. 
+
+A. Approach Overview 
+
+Problem: Given the C source code S of a function, we want to estimate the static IPC y that llvm-mca would report for the function’s compiled assembly, without actually compiling S.For training functions, we also have the assembly A, and each training example is a triplet (Si, A i, y i). At prediction time, only S is available. 
+
+Data Labeling: The data label y is the static IPC defined above, in our evaluation computed with the compiler and ana-lyzer configuration presented in Section IV-A. The prediction approach does not depend on this configuration: labels for another processor model, compiler setting, or analyzer would change only the training data. 
+
+Pipeline: Fig. 2 provides an overview of training and in-ference. Before training, each function is compiled once, and llvm-mca labels its assembly with an IPC value. During training (left), a source encoder and an assembly encoder turn a function and its assembly into vectors. A contrastive loss pulls each source vector toward the vector of its own assembly and away from those of other functions in the batch, which is the diagonal of the similarity matrix in the figure. An IPC head predicts the IPC from the source vector. Some training functions have their declarations removed (see Section III-D). At prediction time (right), the assembly encoder is no longer needed. The trained source encoder is frozen, and a Ridge readout fitted on a small labeled set maps its output to an IPC estimate. The approach places no constraint on the source encoder. In opur evaluation, we instantiate it with a compact Transformer trained from scratch, which lowers the cost of studying the effect of the training signal, and two larger pretrained code models (see Section IV-B). 
+
+B. Joint Training 
+
+Joint training gives the source encoder two signals. The contrastive alignment loss Lalign is used to differentiate each function’s assembly from that of other functions in the batch, which provides supervision even when functions have similar IPC. The regression loss directs the representation toward differences that affect IPC. We write the source and assembly 3embeddings as si = fS (Si) and ai = fA(Ai). For a batch of 
+
+B pairs, cosine similarity defines the cross-modal scores: 
+
+qij = ⟨¯si, ¯aj ⟩
+
+τ , ¯si = si/∥si∥2, (1) where ¯aj is normalized in the same way and τ is a tempera-ture 2. The positive match for source i is assembly i, and the other entries in the batch provide negatives. We minimize the symmetric InfoNCE objective [40], the mean of the source-to-assembly and assembly-to-source cross-entropies: 
+
+Lalign = − 12B
+
+> B
+
+∑︂ 
+
+> i=1
+
+(︄ 
+
+log eqii ∑︁  
+
+> Bj=1
+
+eqij 
+
++ log eqii ∑︁  
+
+> Bj=1
+
+eqji )︄ . (2) In training, both cross-entropies use uniform label smoothing (Table II), which the equation omits for brevity. A linear IPC head g predicts the transformed target ti =log(1 + yi) from si, and the regression loss is defined as: 
+
+LIPC = 1
+
+B
+
+> B
+
+∑︂ 
+
+> i=1
+
+(︁ 
+
+g(si) − ti)︁ 2. (3) The complete objective optimized is: 
+
+L = Lalign + λ LIPC . (4) We calibrate the regression weight using training-label vari-ance, defined as: 
+
+λ = β Var( y)Var(log(1 + y)) . (5) The factor puts candidate weights on a comparable scale when we choose between raw and log-transformed labels. Section IV-B describes how β was selected in our evaluation. 
+
+C. Assembly Encoder and Instruction-Aware Tokenization 
+
+Both encoders (source fS and assembly fA) read token sequences of bounded length. A tokenizer splits text into these sequences. Byte-pair encoding (BPE) [41], the usual choice for code models such as CodeBERT [25] and UniXcoder [26], builds subword units from frequent character sequences, and our source encoder uses BPE as well. For assembly, BPE produces many short sequences. An average training function is split into 585 BPE tokens, and 36.6% of functions exceed the 512-token input limit, so the alignment loss would see only part of their instructions. IA avoids this limitation by giving each instruction one opcode token, followed by one token per register and one marker per memory operand ( [MEM] ) or immediate ( [IMM] ). Numeric values and symbol names are dropped, so an instruction receives zero to five operand tokens (1.8 on average), and an average training function is split into approximately 107 tokens instead of 585. Register tokens are typed classes, including general-purpose widths and SIMD classes, so the encoder sees recurring patterns shared by instructions that differ only in register allocation or numeric values. 
+
+> 2Hyperparameters used in our evaluation are defined in Table II.
+
+For example, addq %rax, %rbx becomes the token sequence 
+
+[ADDQ] [GPR64] [GPR64] . The instruction movq 8(%rax), %rbx yields [MOVQ] [MEM] [GPR64] [GPR64] . Normalization preserves operand order. The tokenizer ignores assembler directives, standalone labels, and inline comments, and uses an unknown token for unrecognized opcodes. The resulting vocabulary contains 254 entries, including special tokens. 
+
+D. Training for Code That Does Not Compile 
+
+The joint model sees only complete functions during train-ing, whereas code that an agent drafts often does not compile on its own (e.g., in Fig. 1). We expose the model to such code during training through declaration-stripping augmentation ,which keeps the label of the complete function. We construct a declaration-stripped input by keeping the function definition and removing everything that precedes it, such as type defini-tions and declarations. In AnghaBench [24], the source of the corpus for our evaluation, the __attribute__((used)) marker delimits the function definition. During joint training, we replace each source with its declaration-stripped input with probability p (Table II) when one exists. Functions without the marker remain unchanged. Assembly partners, IPC labels, architecture, optimizer, and update schedule are unchanged. We call the resulting model the augmented model ; the original joint model uses complete inputs throughout training. 
+
+E. Source-Level Prediction 
+
+At prediction time, only the source encoder is used. It is 
+
+frozen . We fit a separate Ridge readout instead of using the IPC head, so that every encoder, including the pretrained ones, is compared through the same simple predictor fitted on the same labeled functions. The Ridge readout maps frozen source embeddings to transformed IPC. Given a fixed set P of labeled training examples, Ridge fits: 
+
+min 
+
+> w,b
+
+∑︂ i∈P 
+
+(w⊤si + b − ti)2 + α∥w∥22, (6) with regularization strength α and an unpenalized intercept. We do not standardize the embeddings. For a new function 
+
+S with embedding s = fS (S), the estimate in IPC units is 
+
+ˆy = exp( w⊤s + b) − 1.IV. E VALUATION METHOD 
+
+We evaluate our approach through four research questions: 
+
+RQ1: How much does assembly supervision improve source-level IPC prediction, and how close do the source models come to models that read the assembly? 
+
+RQ2: Which components of the approach contribute to the improvement? 
+
+RQ3: How accurately does the model predict IPC for code that does not compile? 
+
+RQ4: What does inference cost for each source encoder? Sections IV-A–IV-C describe the corpus, training, and metrics shared by all experiments, and Sections IV-D–IV-G 4TABLE I WHAT EACH RESEARCH QUESTION COMPARES .          
+
+> RQ Comparison Test functions Metrics
+> RQ1 IPC-only vs. joint training for the compact, CodeBERT, and UniXcoder encoders; count-based and assembly-input reference models 17,301 (12,600 filtered); references on the first 2,000
+> R2, MAE, Spearman ρ
+> RQ2 Compact model: IPC-only vs. alignment-only vs. joint; IA vs. BPE assembly tokenizer First 2,000 R2, MAE RQ3 Original joint vs. augmented model, on complete and declaration-stripped inputs 1,136 of the first 2,000
+> R2, MAE, compile rate RQ4 Compact vs. CodeBERT vs. UniXcoder source encoders –Latency, throughput, memory
+
+describe how we answer each research question. Table Isummarizes what each research question compares. 
+
+A. Dataset 
+
+We built our corpus from AnghaBench, a benchmark suite of one million C programs [24]. We compiled each function to x86-64 assembly in two steps: Clang 18.1.8 generates LLVM IR with -O2 -S -emit-llvm , and llc -O2 -mcpu=skylake 
+
+lowers that IR to assembly. We retained only functions for which both steps succeed and the analyzer output can be parsed, which leaves 344,364 C functions. 
+
+llvm-mca treats each compiled function as a loop body, simulates 100 iterations on the Skylake scheduling model, and does not follow input-dependent control flow or execute callees. The IPC label is calculated by aggregating the number of instructions in those 100 iterations and dividing by the simulated cycle count. Re-running llvm-mca 18.1.8 with the same settings on the 2,346 test functions with self-contained assembly reproduced the stored labels at their stored precision. LLVM 20.1.5 gives the same labels for 1,998 of the first 2,000 test functions, and R2 = 0 .991 when their sources are recompiled. We assigned each function to the test, validation, or training partition by the MD5 hash of its identifier modulo 100 (0–4, 5– 9, and 10–99), which gives approximately a 90%/5%/5% split of the functions (309,913, 17,150, and 17,301) independently of file order. A typical function is short, and the three par-titions have nearly identical distributions. The median model input has 32 non-empty source lines (including declaration boilerplate) and compiles to 25 instructions, and IPC ranges up to 5.8 with a mean of 1.50. About 60% of the functions in each partition (187,311 of 309,913 training and 10,486 of 17,301 test functions) contain the __attribute__((used)) 
+
+marker that is used to strip declarations (Section III-D). Every encoder is evaluated with a Ridge readout fitted on a fixed sample of 5,000 training functions, which tests how much IPC information the embeddings carry when few labels are available. Validation uses the first 2,000 functions of the validation partition. No test function is used for model selection or fitting. All samples were fixed before the final                                       
+
+> TABLE II HYPERPARAMETER SETTINGS .Validation :SELECTED BY THE VALIDATION
+> R2OF THE RIDGE READOUT .Preliminary :DETERMINED IN PRELIMINARY EXPERIMENTS ON THE VALIDATION PARTITION AND THEN FIXED .Fixed :
+> SET WITHOUT TUNING .
+> Setting Value Source
+> IPC target, regression weight βlog(1 + y), 0.6 Validation Learning rate (pretrained) 5×10 −5Validation Alignment weight γ(pretrained) 0.03 (CodeBERT), 0.167 (UniXcoder) Validation Updates, input length 9,762, 512 tokens Fixed Ridge fitting set, α5,000 functions, 1 Fixed Stripping probability p= 0 .5Fixed Batch size 256 Preliminary Compact encoder 4 layers, width 256, 4 heads Preliminary Optimizer (compact) AdamW, 10 −3, decay 0.01 Preliminary Contrastive loss τ= 0 .05 , smoothing 0.05 Preliminary
+
+model comparisons and stay the same across seeds, which vary only model initialization and training order. 
+
+B. Training Process 
+
+We trained two types of source encoders: (1) a compact Transformer trained from scratch and (2) two pretrained code models. Each is trained once with IPC-only training, which uses only LIPC , and once with joint training (Equation 4). Table II lists all training settings and how they were chosen. To control comparison, three settings are the same for every encoder: the update budget (9,762 updates, 8.06 passes over training set), batch size—which also determines the number of negatives in contrastive loss—and the input length. 
+
+Compact Model: The compact source and assembly encoders share a common architecture: token and learned positional embeddings, followed by pre-LayerNorm Transformer layers (Table II) with feed-forward dimension 1,024 and dropout 0.1. Masked mean pooling over non-padding positions, a final LayerNorm, and a bias-free linear projection produce a 128-dimensional embedding. The source encoder uses a 16,384-entry BPE vocabulary, and the assembly encoder uses the 254-entry IA vocabulary. Inputs longer than the max length (Table II), including boundary tokens, are truncated. The source encoder has ≈7.5M parameters, and the joint IA model, including the assembly encoder and IPC head, ≈10.9M. For the compact model, the two settings that affect the results most (the form of the IPC target and the weight of the regression loss) were selected on the validation partition. For each assembly tokenizer, we tried raw and log-transformed targets with base weights β ∈ { 0.05 , 0.15 , 0.30 , 0.60 }, trained each candidate for 2,000 updates, continued the two best per tokenizer to the full budget, and picked the best. This process yielded the log-transformed target with β = 0 .6 (i.e., 
+
+λ = 5 .9905 ) for both tokenizers. We kept this choice fixed for all seeds (42, 43, and 44, arbitrarily chosen) and all ablations. The remaining settings of the compact model were deter-mined in preliminary experiments on the validation partition and fixed. The input length of 512 tokens is the maximum input length of CodeBERT, and α = 1 is the scikit-learn default. The compact encoders were trained in bfloat16 on 5NVIDIA A100 GPUs with gradient clipping, linear warmup, and cosine decay; the schedule is in our replication package. 
+
+Pretrained Encoders: For CodeBERT [25] and UniX-coder [26], whose source encoders have ≈124M and 125M parameters, we fine-tuned the entire encoder and a linear IPC head using the native tokenizer (UniXcoder in its encoder-only format), at most 512 input tokens, and masked mean pooling over the 768-dimensional output. Joint training adds the IA assembly encoder of the compact model and a bias-free projection of the source representation to 128 dimensions for the alignment loss, while the IPC head still reads the full 768-dimensional representation. The objective is LIPC + γLalign , which is Equation 4 divided by λ, so the compact model corresponds to γ = 1 /λ ≈ 0.167 . Temperature and label smoothing are the same as for the compact model. Training otherwise follows the compact model, on NVIDIA GH200 GPUs. A gradient cache [42] over microbatches of 16 functions preserves the full-batch contrastive objective. We selected the learning rate and γ on the validation partition at seed 42, with the same screening as for the compact model. Of 10 −5, 2 × 10 −5, and 5 × 10 −5, 5 × 10 −5
+
+gave the highest validation R2 for both encoders under IPC-only training, and we also used it for joint training. Of 
+
+γ ∈ { 0.03 , 1/5.9905 , 1.0}, validation R2 was highest at 0.03 for CodeBERT and at 1/5.9905 ≈ 0.167 for UniXcoder. Each seed starts from the original public pretrained checkpoint. 
+
+C. Evaluation Metrics 
+
+We evaluate coefficient of determination on the transformed target t = log(1 + IPC) , which the Ridge readout predicts: 
+
+R2 = 1 −∑︂ 
+
+> i
+
+(ti − ˆti)2/∑︂ 
+
+> i
+
+(ti − ¯t)2 (7) Where ˆti is the prediction and ¯t the mean of the test labels. A perfect predictor reaches R2 = 1 , always predicting ¯t gives 0, and worse predictors give negative values. We also measure or calculate the following:  
+
+> •
+
+The mean absolute error (MAE) in IPC units, after transforming predictions back with ˆy = exp(ˆ t) − 1. 
+
+> •
+
+Spearman rank correlation ρ between predicted and ana-lyzed IPC, assessing how well estimates order functions.  
+
+> •
+
+For neural models, we report the mean and sample standard deviation over the three seeds.  
+
+> •
+
+Latency, throughput, and peak GPU memory. Comparisons at matched seeds pair the IPC-only and joint models trained with the same seed. Feature baselines are single fits with validation-selected hyperparameters. Source embeddings for the readout are extracted in float32. 
+
+D. Accuracy of Source-Level Prediction (RQ1) 
+
+RQ1 asks how much assembly supervision improves source-level prediction and where the resulting models stand. We trained the compact model and the two pretrained encoders (once with IPC-only and once with joint training) and com-pared them on all 17,301 test functions. To check whether gains come from test functions that nearly duplicate training functions, we additionally removed test functions that are lexically similar to any training function. We represented the complete source input of each function by the set of its token 5-grams after normalization, which removes comments and whitespace, renames identifiers consistently in order of first occurrence, and abstracts numeric, string, and character literals. A test function is removed if the Jaccard similarity between its set and that of any of the 309,913 training functions is at least 0.9. The filtered set keeps 12,600 of the 17,301 test functions and 1,398 of the first 2,000. Thresholds of 0.8 and 0.95 served as sensitivity checks. To place the source models between simple predictors and models that read the compiled code, we also evaluate two kinds of reference models on the first 2,000 test functions. 
+
+Feature Baselines: To compare the learned models with simple predictors, we trained gradient boosting models (GBM; 200 iterations, 15 or 31 leaves) and Ridge regression on hand-crafted counts, with hyperparameters chosen on the valida-tion partition. The source features are 11 counts computed after removing comments and string literals: non-empty lines, characters, identifiers, numeric literals, loop keywords, branch keywords, call-like tokens, pointer stars, arithmetic operators, array accesses, and return statements. The assembly features are either the instruction count alone or the counts and proportions of opcode categories, parsed from AT&T syntax. Feature models are fitted on either a 5,000-function sample or all 309,913 training functions. 
+
+Assembly-Input Baseline: To assess IPC prediction from compiled code, we also trained a Transformer that reads IA-tokenized assembly instead of source, with the same encoder structure, training settings, and IPC objective, and fit the same Ridge readout on its frozen embeddings. The Transformer uses all training functions for encoder training and 5k for Ridge. 
+
+E. Ablations (RQ2) 
+
+RQ2 uses ablations of the compact model to identify which components of the approach contribute to its accuracy. 
+
+Supervision Ablation: To separate the contributions of the two losses, we compare the IPC-only and joint compact models of RQ1 with an alignment-only variant, which drops the IPC head and, therefore, sees IPC labels only when the Ridge readout is fitted. We evaluated each on the first 2,000 test functions, using 9,762 updates, three seeds, and the same 5,000-function Ridge fitting set. 
+
+Assembly Representation Ablation: To test whether the instruction-aware tokenizer matters, a BPE variant of the compact joint model replaces the tokenizer with a 16,384-entry BPE vocabulary, keeping everything else unchanged. This comparison measures the combined effect of the tokenizer and its embedding vocabulary. Both variants use their own validation-selected configuration and are evaluated on both the first 2000 functions and the RQ1 test sets. 
+
+F. Accuracy on Non-Compiling Inputs (RQ3) 
+
+Because declaration-stripped (non-compiling) input retains the label of its complete function, its IPC is known. To address 6TABLE III IPC-ONLY AND JOINT TRAINING ON THE FULL TEST PARTITION AND THE FILTERED SUBSET (EXCLUDING TRAINING -NEAR -DUPLICATES ). V ALUES ARE MEAN ± SAMPLE SD OVER THREE SEEDS . F OUR DECIMALS ARE SHOWN WHERE THREE WOULD HIDE THE SD.                                                                                                                                        
+
+> Full Test Partition (17,301) Filtered Subset (12,600) Encoder / Supervision R2MAE Spearman’s ρR2MAE Spearman’s ρ
+> CodeBERT / IPC-only .889 ±.003 .157 ±.002 .876 ±.004 .828 ±.005 .178 ±.002 .816 ±.006
+> CodeBERT / Joint .900 ±.002 .150 ±.002 .884 ±.001 .843 ±.003 .170 ±.002 .825 ±.0003
+> UniXcoder / IPC-only .909 ±.003 .143 ±.001 .896 ±.002 .858 ±.005 .163 ±.001 .843 ±.003
+> UniXcoder / Joint .914 ±.001 .142 ±.001 .898 ±.001 .866 ±.001 .160 ±.002 .847 ±.002
+> Compact / IPC-only .593 ±.009 .338 ±.005 .687 ±.006 .493 ±.008 .326 ±.005 .606 ±.004
+> Compact / Joint (BPE) .748 ±.003 .253 ±.001 .787 ±.002 .645 ±.004 .264 ±.001 .708 ±.003
+> Compact / Joint (IA) .759 ±.0004 .244 ±.001 .797 ±.002 .661 ±.002 .258 ±.0004 .722 ±.003
+
+RQ3, we evaluated the augmented and the original joint model (Section III-D) on the 1,136 of the first 2,000 test functions that contain the __attribute__((used)) marker, in complete and declaration-stripped form. We check whether each form compiles with clang -fsyntax-only (version 18.1.8). For the augmented model, the main Ridge readout is fitted on complete inputs of the same 5,000 training functions, and a secondary readout adds their declaration-stripped versions as extra observations. To measure whether augmentation lowers accuracy on complete code, we evaluate both models on all 2,000 complete test functions. 
+
+G. Inference Cost Assessment (RQ4) 
+
+We ran the three source encoders one at a time on one NVIDIA A100 GPU in float32 with 512-token inputs, timing source encoding and the Ridge readout over 100 repetitions after 20 warmups. Latency and peak memory are measured at batch size 1, and throughput at batch size 16. We recorded measurements allocated by PyTorch, excluding tokenization and host–device transfers. Model sizes count the parameters of the source encoder used at prediction time, including its output projection where present, but not the scalar prediction head. Since IPC-only and joint models share the same source architecture at prediction time, we time one checkpoint per architecture. V. R ESULTS 
+
+A. Accuracy of Source-Level Prediction (RQ1) 
+
+Table III compares IPC-only and joint training for all three encoders on the full test partition and the filtered subset. For both, UniXcoder yields the strongest performance of the encoders. On the full partition, assembly supervision raises R2
+
+from 0.593 to 0.759 for the compact encoder, from 0.889 to 0.900 for CodeBERT, and from 0.909 to 0.914 for UniXcoder. MAE and Spearman ρ improve for every encoder as well. The gains for the pretrained encoders are small but consistent: every matched seed improves for all three encoders, on both the full partition and the filtered subset. Filtering lowers performance, indicating that including near-duplicates makes prediction easier 3. However, gains from 
+
+> 3
+
+1,212 test functions even have the same lexical token sequence as a training function after removing comments and whitespace. 
+
+assembly supervision remain. R2 rises from 0.493 to 0.661 for the compact encoder (a gain of 0.168, compared with 0.166 on the full partition), 0.828 to 0.843 for CodeBERT, and 0.858 to 0.866 for UniXcoder. Even if we apply similarity thresholds of 0.80 and 0.95 instead of 0.90, assembly supervision still improves every matched seed for all three encoders. 
+
+TABLE IV SOURCE -INPUT AND ASSEMBLY -INPUT MODELS ON THE FIRST 2,000 TEST FUNCTIONS (T ABLE III USES ALL 17,301). “5 K” AND “ALL ” DENOTE TRAINING SAMPLES ; ± IS THE SAMPLE SD OVER THREE SEEDS .                                    
+
+> Prediction Input / Model R2MAE
+> Source Input
+> Counts, Ridge (all) .067 .634 Counts, GBM (5k) .475 .431 Counts, GBM (all) .585 .376
+> Source Input, Joint Training
+> Compact .752 ±.008 .280 ±.002 CodeBERT .876 ±.007 .188 ±.004 UniXcoder .891 ±.002 .180 ±.002
+> Assembly Input
+> Instruction Count, GBM (all) .140 .565 Category Counts, GBM (all) .906 .150 IA Transformer .919 ±.003 .131 ±.0005
+
+Feature and Assembly Baselines: Table IV places the source model between simple feature baselines and models that read compiled code. On hand-crafted source counts, gradient boost-ing reaches R2 = 0 .475 when fitted on the 5,000-function readout sample and 0.585 when fitted on all 309,913 training functions, and Ridge regression only 0.067. The compact joint model reaches 0.752, above the best count baseline. Models that read the assembly do better: opcode category counts with gradient boosting reach 0.906, and the assembly-input IA Transformer reaches 0.919. 
+
+Comparison to Pretrained Encoders: The pretrained en-coders come closer to the two strongest assembly-input models but stay below them. On the same 2,000 functions, IPC-only fine-tuning gives CodeBERT R2 = .860 ± .005 and UniXcoder R2 = .890 ± .004 , with MAE of 0.195 and 0.177. Joint training raises CodeBERT to .876 ± .007 (MAE 0.188), with gains of 0.008–0.023 at all three matched seeds. UniXcoder reaches .891 ± .002 (MAE 0.180), with matched-seed changes of +0 .004 , +0 .006 , and −0.006 , so on this sample its difference is within seed variation. On the full test 7partition, every seed improves for both encoders. 
+
+RQ1: Assembly supervision improves all three encoders, most of all the compact one ( R2 from 0.593 to 0.759), also after near-duplicate filtering. Source models beat count-based baselines but stay below models that read the assembly. 
+
+B. Ablations (RQ2)                             
+
+> TABLE V SUPERVISION AND ASSEMBLY REPRESENTATION COMPARISONS ON THE FIRST 2,000 TEST FUNCTIONS .
+> Training Configuration R2MAE
+> Compact / IPC-only .607 ±.015 .370 ±.006 Compact / Alignment-Only (IA) .488 ±.016 .474 ±.011 Compact / Joint (BPE) .734 ±.002 .293 ±.003 Compact / Joint (IA) .752 ±.008 .280 ±.002
+
+Supervision Ablation: As shown in Table V, joint training outperforms either objective alone. Adding assembly align-ment to the IPC-only model leads to an absolute gain of 0.145 and reduces the MAE by 24.4%. Alignment alone, without any IPC labels during training, still reaches R2 = 0 .488 , so matching functions to their assembly already offers signal for IPC. Adding the IPC loss raises R2 by a further 0.264 and reduces the MAE by 40.9%. Fig. 3 shows where the gain comes from—IPC-only training predicts the dense low-IPC cluster well but spreads the high-IPC functions widely, while joint training brings most of them close to the diagonal. 
+
+Assembly Representation Ablation: IA outperforms BPE at all three seeds, raising R2 from 0.734 to 0.752 and reducing MAE from 0.293 to 0.280. Since the source encoder and readout are the same, the difference comes from the assembly side. A likely reason is input length: under the shared 512 token cap, 36.6% of BPE sequences are truncated, compared with 2.4% under IA. IA also stays ahead on the RQ1 test set, for both the full and filtered partitions (Table III). 
+
+RQ2: Both losses are needed: joint training beats IPC-only training by 0.145 R2 and alignment-only training by 0.264, and the IA tokenizer adds a further 0.018 over BPE. 
+
+C. Accuracy on Non-Compiling Inputs (RQ3)                           
+
+> TABLE VI
+> R2FOR COMPLETE AND DECLARATION -STRIPPED INPUTS ,BASED ON
+> 1,136 TEST FUNCTIONS .
+> Training Complete Complete Stripped
+> (2,000 Test Functions) (1,136) (1,136) Original Joint Model .752 ±.008 .704 ±.008 −.718 ±.071 Augmented Joint Model .739 ±.003 .681 ±.002 .660 ±.012
+
+Table VI shows results on the 1,136 test functions with the declaration marker. Removing the declarations shortens the source from 323.6 to 190.8 BPE tokens on average and lowers the share of functions that pass the compilation check from 100% to 2.8%. On these declaration-stripped inputs, the augmented model reaches R2 = 0 .660 ± 0.012 , close to the 0.681 it reaches on the complete versions of the same functions. Training on both input forms is necessary: the original joint model, trained only on complete inputs, drops to R2 = −0.718 on the stripped inputs. The cost of this robustness is small. On all 2,000 complete test functions, the augmented model reaches 0.739, compared with 0.752 for the original joint model. Fitting the Ridge readout on both complete and stripped inputs changes little (0.665 instead of 0.660), so we report the readout fitted on complete inputs, as for the other models. 
+
+RQ3: With augmentation, the model keeps most of its accuracy on non-compilable code, whereas a model trained only on complete code fails on such code. 
+
+D. Inference Cost Assessment (RQ4)              
+
+> TABLE VII INFERENCE COSTS PER SOURCE ENCODER PLUS RIDGE READOUT .
+> Encoder Latency (ms) Throughput (fn/s) Memory (MiB) CodeBERT 8.98 168 500.4 UniXcoder 8.92 168 505.2 Compact 1.79 2250 48.7
+
+Table VII compares the inference costs of the three source encoders. The compact encoder, with about 6% of the pa-rameters of either pretrained encoder, has about five times lower single-query latency (1.79 vs. about 9 ms), thirteen times higher batched throughput (2,250 vs. 168 functions per second), and about a tenth of the peak memory. 
+
+RQ4: The compact encoder is about five times faster and needs a tenth of the memory of the pretrained encoders. VI. D ISCUSSION 
+
+A. Implications of Our Results 
+
+Does source-level IPC prediction work? Partly, and well enough to rank functions. The compact encoder reaches R2 =0.759 with a Spearman ρ of 0.797 and UniXcoder reaches 0.914 and 0.898 (Table III). The compact model also clearly beats models built on hand-crafted source counts (Table IV), so it captures more than function size and keyword counts. Two results suggest limitations. First, on test functions that are not near-duplicates, the compact encoder drops to 0.661, so code differing from the training corpus leads to less accurate estimates. Second, a model that reads assembly reaches 0.919. As raised in Section I, the compiler, not the source, decides which instructions run. The estimate is, therefore, a coarse signal: the MAE of the compact encoder (0.24 IPC) is about a sixth of the mean IPC (1.50). 
+
+Is assembly supervision worth performing? For a small model, yes. Joint training raises the compact encoder from 0.593 to 0.759 and closes nearly half of the gap between IPC-only training and the assembly-input model (Tables V 80.0 0.5 1.0 1.5 2.0               
+
+> Analyzed log(1 + IPC)
+> 0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00
+> Predicted log(1 + IPC)
+> R2= 0.607 ± 0.015
+> (a) IPC only
+> 0.0 0.5 1.0 1.5 2.0
+> Analyzed log(1 + IPC)
+> R2= 0.488 ± 0.016
+> (b) Alignment only
+> 0.0 0.5 1.0 1.5 2.0
+> Analyzed log(1 + IPC)
+> R2= 0.752 ± 0.008
+> (c) Joint (IA)
+> 10 0
+> 10 1
+> 10 2
+> Function–seed pairs Fig. 3. Effect of supervision on source-level IPC prediction. Each panel shows the same 2,000 test functions under all three training seeds (6,000 function–seed prediction pairs). The dashed line denotes exact prediction. Annotations report mean ±sample SD of individual-seed R2.
+
+and IV). Alignment-alone reaches 0.488 without any IPC label, so matching source to its assembly already teaches the encoder about IPC. For the pretrained encoders, the benefit is small (0.011 for CodeBERT and 0.005 for UniXcoder), and for UniXcoder it is within seed variation on the 2,000-function sample. Assembly supervision thus helps most where pretraining is absent, which is also where inference is cheap, but it does not make the compact encoder as accurate as the pretrained encoders. More generally, compiled code that is cheap to produce for training but missing at prediction time can serve as a training signal, not only as a source of labels. 
+
+How can estimates be used? The intended use is a tool that a coding agent calls on each candidate, as a shift-left check before compilation, benchmarking, or testing. The compact encoder fits this use best: it is about five times faster than a pretrained encoder and needs about a tenth of its memory (Table VII). With declaration-stripping augmentation, it keeps 
+
+R2 = 0 .660 on functions that do not compile, where analyzers give no estimate (Table VI). When fewer but more accurate estimates are needed, a pretrained encoder is the better choice. In both cases, the estimate should decide which candidates to pursue, not replace the analyzer or benchmarks, which become possible once the code compiles and representative inputs exist. To target another processor or compiler setting, practitioners would relabel the corpus with an analyzer for that setting, such as uiCA [5] or OSACA [6], and retrain. 
+
+What aspects remains open? The main aspect we leave for future research is an end-to-end evaluation of whether an agen-tic system can leverage our prediction approach to evaluate candidates and, ultimately, avoid performance regressions or produce more efficient code. Our results are promising, but cannot conclusively settle this question on their own. 
+
+B. Threats to Validity 
+
+Construct Validity: The prediction made is the static IPC that llvm-mca reports for one compiler and processor configu-ration, not measured performance. We do not validate IPC as a performance proxy ourselves, but IPC and its inverse, CPI, are standard metrics in performance evaluation, from simulation methodology [43] to learned CPU models [15]. IPC is known to mislead mainly for multithreaded workloads [44], which single functions are not. llvm-mca agrees well with hardware on loop kernels [5], but it does not follow input-dependent control flow or execute callees (Section IV-A), so its estimates for whole functions can differ more from measurements [8], [28]. Candidate versions with different instruction counts would need the estimated cycle count, which llvm-mca also reports. A model trained on these labels therefore inherits the analyzer’s view of performance, including its approximations. Other compiler and processor settings were not evaluated. 
+
+Internal Validity: Each configuration was trained with three seeds, and some differences are within seed variation, such as the UniXcoder gain on the 2,000-function sample. Ablations and reference models were evaluated only on these 2,000 test functions. The pretrained encoders bring code pretraining be-yond the shared training budget. The augmentation results rely on one declaration-removal rule and one stripping probability, and an IPC-only model trained on the same augmented data would be needed to separate the effect of assembly supervision from that of the augmentation. 
+
+External Validity: The corpus consists of C functions from AnghaBench, and the split assigns functions, not projects, to partitions. Removing near-duplicates tests sensitivity to lexical overlap. Inference costs were measured for float32 source encoding and the Ridge readout on one GPU, excluding tokenization and data transfer. VII. C ONCLUSIONS 
+
+AI coding agents need performance feedback that is cheap enough to call on every candidate, but static analyzers such as 
+
+llvm-mca only work on code that compiles. We showed that a model can learn to estimate static IPC from C source alone when compiled assembly is used as a training-only signal. On 344,364 C functions from AnghaBench, assembly supervision improves all three encoders, most of all the compact one (R2 from 0.593 to 0.759), and with declaration-stripping augmentation the model reaches R2 = 0 .660 on functions of which only 2.8% compile. A natural next step is to offer the predictor to AI coding agents as a performance prediction skill 9and test whether it helps them avoid performance regressions or fix existing hotspots. ACKNOWLEDGMENTS 
+
+This work was partially supported by the Wallenberg AI, Autonomous Systems and Software Program (WASP) funded by the Knut and Alice Wallenberg Foundation. Computational resources were provided by the National Academic Infrastruc-ture for Supercomputing in Sweden (NAISS), funded by the Swedish Research Council. REFERENCES [1] D. Huang, Y. Qing, W. Shang, H. Cui, and J. M. Zhang, “EffiBench: Benchmarking the efficiency of automatically generated code,” in Ad-vances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track , 2024. [2] L. Yi, G. Gay, and P. Leitner, “Do AI models dream of faster code? An empirical study on LLM-proposed performance improvements in real-world software,” arXiv preprint arXiv:2510.15494, 2025. [3] A. Shypula, A. Madaan, Y. Zeng, U. Alon, J. Gardner, Y. Yang, M. Hashemi, G. Neubig, P. Ranganathan, O. Bastani, and A. Yazdan-bakhsh, “Learning performance-improving code edits,” in International Conference on Learning Representations (ICLR) , 2024. [4] LLVM Project, “llvm-mca: LLVM machine code analyzer,” https://llvm. org/docs/CommandGuide/llvm-mca.html, accessed: October 14, 2026. [5] A. Abel and J. Reineke, “uiCA: Accurate throughput prediction of basic blocks on recent Intel microarchitectures,” in Proceedings of the 36th ACM International Conference on Supercomputing . ACM, 2022, pp. 1–14. [6] J. Laukemann, J. Hammer, G. Hager, and G. Wellein, “Automatic throughput and critical path analysis of x86 and ARM assembly kernels,” arXiv preprint arXiv:1910.00214 , 2019. [Online]. Available: https://arxiv.org/abs/1910.00214 [7] J. L. Hennessy and D. A. Patterson, Computer Architecture: A Quanti-tative Approach , 6th ed. Morgan Kaufmann, 2017. [8] Y. Chen, A. Brahmakshatriya, C. Mendis, A. Renda, E. Atkinson, O. Sykora, S. Amarasinghe, and M. Carbin, “BHive: A benchmark suite and measurement framework for validating x86-64 basic block perfor-mance models,” in 2019 IEEE International Symposium on Workload Characterization (IISWC) , 2019. [9] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press, “SWE-agent: Agent-computer interfaces enable automated software engineering,” in Advances in Neural Information Processing Systems (NeurIPS) , vol. 37, 2024, pp. 50 528–50 652. [10] L. Hu, G. Chen, X. Shang, S. Cheng, B. Wu, G. Li, X. Zhu, W. Zhang, and N. Yu, “CompileAgent: Automated real-world repo-level compi-lation with tool-integrated LLM-based agent system,” in Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL) , 2025, pp. 2078–2091. [11] I. Bouzenia and M. Pradel, “You name it, I run it: An LLM agent to execute tests of arbitrary projects,” Proceedings of the ACM on Software Engineering , vol. 2, no. ISSTA, pp. 1054–1076, 2025. [12] C. Mendis, A. Renda, S. Amarasinghe, and M. Carbin, “Ithemal: Accurate, portable and fast basic block throughput estimation using deep neural networks,” in International Conference on machine learning .PMLR, 2019, pp. 4505–4515. [13] O. Sykora, P. M. Phothilimthana, C. Mendis, and A. Yazdanbakhsh, “GRANITE: A graph neural network model for basic block through-put estimation,” in 2022 IEEE International Symposium on Workload Characterization (IISWC) , 2022, pp. 14–26. [14] L. Li, T. Flynn, and A. Hoisie, “Learning generalizable program and architecture representations for performance modeling,” in SC24: In-ternational Conference for High Performance Computing, Networking, Storage and Analysis , 2024, pp. 1–15. [15] A. Nasr-Esfahany, M. Alizadeh, V. Lee, H. Alam, B. W. Coon, D. Culler, V. Dadu, M. Dixon, H. M. Levy, S. Pandey, P. Ranganathan, and A. Yazdanbakhsh, “Concorde: Fast and accurate CPU performance modeling with compositional analytical-ML fusion,” in Proceedings of the 52nd Annual International Symposium on Computer Architecture (ISCA) , 2025, pp. 1480–1494. [16] S. VenkataKeerthy, R. Aggarwal, S. Jain, M. S. Desarkar, R. Upadrasta, and Y. N. Srikant, “IR2Vec: LLVM IR based scalable program em-beddings,” ACM Transactions on Architecture and Code Optimization ,vol. 17, no. 4, pp. 1–27, 2020. [17] C. Cummins, Z. V. Fisches, T. Ben-Nun, T. Hoefler, M. O’Boyle, and H. Leather, “ProGraML: A graph-based program representation for data flow analysis and compiler optimizations,” in Proceedings of the 38th International Conference on Machine Learning (ICML) , ser. Proceedings of Machine Learning Research, vol. 139, 2021, pp. 2244–2253. [18] A. TehraniJamsaz, Q. I. Mahmud, L. Chen, N. K. Ahmed, and A. Jannesari, “PERFOGRAPH: A numerical aware program graph representation for performance optimization and program analysis,” in 
+
+Advances in Neural Information Processing Systems , vol. 36, 2023. [Online]. Available: https://papers.nips.cc/paper_files/paper/2023/hash/ b41907dd4df5c60f86216b73fe0c7465-Abstract-Conference.html [19] A. Bonenfant, D. Claraz, M. de Michiel, and P. Sotin, “Early WCET prediction using machine learning,” in 17th International Workshop on Worst-Case Execution Time Analysis (WCET) , ser. Open Access Series in Informatics, vol. 57, 2017, pp. 5:1–5:9. [20] H. P. Samoaa, A. Longa, M. Mohamad, M. H. Chehreghani, and P. Leitner, “TEP-GNN: Accurate execution time prediction of functional tests using graph neural networks,” in Product-Focused Software Process Improvement (PROFES) , ser. Lecture Notes in Computer Science, vol. 13709, 2022, pp. 464–479. [21] J. Li, Y. Wen, J. Liu, B. Zeng, and S. Mirjalili, “GFTrans: An on-the-fly static analysis framework for code performance profiling,” Frontiers in Big Data , vol. 9, p. 1779935, 2026. [22] C. Cummins, P. Petoumenos, Z. Wang, and H. Leather, “End-to-end deep learning of optimization heuristics,” in 2017 26th International Con-ference on Parallel Architectures and Compilation Techniques (PACT) ,2017, pp. 219–232. [23] V. Vapnik and R. Izmailov, “Learning using privileged information: Similarity control and knowledge transfer,” Journal of Machine Learning Research , vol. 16, no. 61, pp. 2023–2049, 2015. [Online]. Available: https://jmlr.org/papers/v16/vapnik15b.html [24] A. F. Da Silva, B. C. Kind, J. W. de Souza Magalhães, J. N. Rocha, B. C. F. Guimaraes, and F. M. Q. Pereira, “Anghabench: A suite with one million compilable c benchmarks for code-size reduction,” in 2021 IEEE/ACM International Symposium on Code Generation and Optimization (CGO) . IEEE, 2021, pp. 378–390. [25] Z. Feng, D. Guo, D. Tang, N. Duan, X. Feng, M. Gong, L. Shou, B. Qin, T. Liu, D. Jiang, and M. Zhou, “Codebert: A pre-trained model for programming and natural languages,” in Findings of the association for computational linguistics: EMNLP 2020 , 2020, pp. 1536–1547. [26] D. Guo, S. Lu, N. Duan, Y. Wang, M. Zhou, and J. Yin, “UniXcoder: Unified cross-modal pre-training for code representation,” in Proceed-ings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) . Association for Computational Linguistics, 2022, pp. 7212–7225. [27] A. Abel, S. Sharma, and J. Reineke, “Facile: Fast, accurate, and inter-pretable basic-block throughput prediction,” in 2023 IEEE International Symposium on Workload Characterization (IISWC) , 2023. [28] A. Renda, Y. Chen, C. Mendis, and M. Carbin, “DiffTune: Optimizing CPU simulator parameters with learned differentiable surrogates,” in 
+
+53rd IEEE/ACM International Symposium on Microarchitecture (MI-CRO) , 2020. [29] A. Dutta and A. Jannesari, “MIREncoder: Multi-modal IR-based pretrained embeddings for performance optimizations,” in Proceedings of the 2024 International Conference on Parallel Architectures and Compilation Techniques (PACT) , 2024. [Online]. Available: https://arxiv.org/abs/2407.02238 [30] R. Xu, P. Sieweck, H. von Hasseln, and D. Nowotka, “PrETi: Predicting execution time in early stage with LLVM and machine learning,” arXiv preprint arXiv:2503.13679 , 2025. [Online]. Available: https://arxiv.org/abs/2503.13679 [31] M. Böck, S. Habchi, M. Nayrolles, and J. Cito, “Performance prediction from source code is task and domain specific,” in 2023 IEEE/ACM 31st International Conference on Program Comprehension (ICPC) , 2023, pp. 35–42. [32] Y. Zhang, C. Huang, Y. Zhang, H. Shao, K. Leach, and Y. Huang, “Pre-training representations of binary code using contrastive learning,” 
+
+Transactions on Machine Learning Research , 2025. [Online]. Available: https://openreview.net/forum?id=qmfUL6D0iz 
+
+10 [33] H. Wang, Z. Gao, C. Zhang, Z. Sha, M. Sun, Y. Zhou, W. Zhu, W. Sun, H. Qiu, and X. Xiao, “CLAP: Learning transferable binary code representations with natural language supervision,” in Proceedings of the 33rd ACM SIGSOFT International Symposium on Software Testing and Analysis (ISSTA) , 2024, pp. 503–515. [34] S. H. H. Ding, B. C. M. Fung, and P. Charland, “Asm2Vec: Boosting static representation robustness for binary clone search against code obfuscation and compiler optimization,” in 2019 IEEE Symposium on Security and Privacy (SP) , 2019, pp. 472–489. [35] X. Li, Y. Qu, and H. Yin, “PalmTree: Learning an assembly language model for instruction embedding,” in Proceedings of the 2021 ACM SIGSAC Conference on Computer and Communications Security . ACM, 2021, pp. 3236–3251. [36] N. Jiang, C. Wang, K. Liu, X. Xu, L. Tan, X. Zhang, and P. Babkin, “Nova: Generative language models for assembly code with hierarchical attention and contrastive learning,” in The Thirteenth International Conference on Learning Representations (ICLR) , 2025. [Online]. Available: https://openreview.net/forum?id=4ytRL3HJrq [37] C. Cummins, V. Seeker, D. Grubisic, B. Roziere, J. Gehring, G. Syn-naeve, and H. Leather, “Meta large language model compiler: Founda-tion models of compiler optimization,” arXiv preprint arXiv:2407.02524 ,2024. [38] B. Dagenais and L. Hendren, “Enabling static analysis for partial Java programs,” in Proceedings of the 23rd ACM SIGPLAN Conference on Object-Oriented Programming, Systems, Languages, and Applications (OOPSLA) , 2008, pp. 313–328. [39] V. Terragni, Y. Liu, and S.-C. Cheung, “CSnippex: Automated synthesis of compilable code snippets from Q&A sites,” in Proceedings of the 25th International Symposium on Software Testing and Analysis (ISSTA) ,2016, pp. 118–129. [40] A. v. d. Oord, Y. Li, and O. Vinyals, “Representation learning with contrastive predictive coding,” arXiv preprint arXiv:1807.03748 , 2018. [41] R. Sennrich, B. Haddow, and A. Birch, “Neural machine translation of rare words with subword units,” in Proceedings of the 54th Annual Meeting of the Association for Computational Linguistics (ACL) , 2016, pp. 1715–1725. [42] L. Gao, Y. Zhang, J. Han, and J. Callan, “Scaling deep contrastive learning batch size under memory limited setup,” in Proceedings of the 6th Workshop on Representation Learning for NLP (RepL4NLP) , 2021, pp. 316–321. [43] T. Sherwood, E. Perelman, G. Hamerly, and B. Calder, “Automatically characterizing large scale program behavior,” in Proceedings of the 10th International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS) , 2002, pp. 45–57. [44] A. R. Alameldeen and D. A. Wood, “IPC considered harmful for multiprocessor workloads,” IEEE Micro , vol. 26, no. 4, pp. 8–17, 2006. 
+
+11

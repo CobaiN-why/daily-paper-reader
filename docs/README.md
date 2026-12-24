@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-23</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-24</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 17 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-23 23:55:11 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-24 23:55:10 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日围绕编码智能体的技能库与技能演化筛选了17篇论文，其中6篇精读、11篇速读，重点关注智能体如何借助可复用技能提升编程表现。最值得看的是两篇9.0分精读：《When Skill Libraries Help Coding Agents》给出技能库实战教训，《History-Aware and Scope-Constrained Skill Evolution for Coding Agents》则提出历史感知、范围受限的技能演化方法，另有速读论文涉及智能体代码审查的可行动性预测与显式上下文驱动开发。建议普通读者先读这两篇9分精读，抓住“技能何时有效、如何受控演化”的主线，再按自身场景挑选速读论文。</p>
+<p>今天精读6篇、速读11篇共17篇，重点评估编码Agent重建真实GUI应用的能力，以及仓库感知代码审查方法。最值得关注两个9.0分方向：ProgramBench Pro对编码Agent重建真实GUI应用的评测，以及RAVEN结合上下文导航与可复用审查知识的仓库感知代码审查。建议普通读者优先精读这两篇，并留意速读中关于Agent契约、上下文记忆和技能元模型的讨论。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="When Skill Libraries Help Coding Agents: Lessons for Practice">When Skill Libraries Help Coding Agents: Lessons for Practice</span></li><li><span class="dpr-home-dashboard-paper-title" title="History-Aware and Scope-Constrained Skill Evolution for Coding Agents">History-Aware and Scope-Constrained Skill Evolution for Coding Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="SWELSP: Symbol-Indexed Navigation for Efficient Coding Agents">SWELSP: Symbol-Indexed Navigation for Efficient Coding Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="ProgramBench Pro: Can Coding Agents Rebuild Real-World GUI Applications?">ProgramBench Pro: Can Coding Agents Rebuild Real-World GUI Applications?</span></li><li><span class="dpr-home-dashboard-paper-title" title="RAVEN: Repository-Aware Code Review via Context Navigation and Reusable Review Knowledge">RAVEN: Repository-Aware Code Review via Context Navigation and Reusable Review Knowledge</span></li><li><span class="dpr-home-dashboard-paper-title" title="Beyond Linear Exploration: Tree-Guided Code Retrieval for Automated Program Repair">Beyond Linear Exploration: Tree-Guided Code Retrieval for Automated Program Repair</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>6</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Open Source to Industry: An Experience Report on Actionability Prediction for Agentic Code Reviews">From Open Source to Industry: An Experience Report on Actionability Prediction for Agentic Code Reviews</span></li><li><span class="dpr-home-dashboard-paper-title" title="Explicit Context-Driven Development: From Vibe Coding to Verifiable Workflows in AI-Augmented Software Engineering">Explicit Context-Driven Development: From Vibe Coding to Verifiable Workflows in AI-Augmented Software Engineering</span></li><li><span class="dpr-home-dashboard-paper-title" title="ACES: Specializing Query Engines with AI Agents under Assumption Contracts">ACES: Specializing Query Engines with AI Agents under Assumption Contracts</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="KiroLean: Lean-Checked Contracts for Context, Memory, and Tool Use in Agent Harnesses">KiroLean: Lean-Checked Contracts for Context, Memory, and Tool Use in Agent Harnesses</span></li><li><span class="dpr-home-dashboard-paper-title" title="Do LLMs and Coding Agents Know What to Ignore? An Empirical Study of Restricted and Outdated Information">Do LLMs and Coding Agents Know What to Ignore? An Empirical Study of Restricted and Outdated Information</span></li><li><span class="dpr-home-dashboard-paper-title" title="DEFT: a Metamodel for Agentic Skills">DEFT: a Metamodel for Agentic Skills</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">ai-se <strong>11</strong></span></div>
 </section>

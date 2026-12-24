@@ -1,0 +1,608 @@
+Title: SREORG: Refinement-Aware Program Specification Reorganization
+
+URL Source: https://arxiv.org/pdf/2612.36505v1
+
+Published Time: Wed, 23 Dec 2026 02:43:09 GMT
+
+Number of Pages: 13
+
+Markdown Content:
+# SR EORG : Refinement-Aware Program Specification Reorganization 
+
+Yuxi Ling ∗, Yufan Cai ∗§ Yuwei Liu †, Xinyi Wan †, Lin Huang †, Minghua Wang †, Naipeng Dong ‡, Jin Song Dong ∗∗National University of Singapore †Ant Group ‡The University of Queensland 
+
+{yuxiling,cai_yufan }@u.nus.edu 
+
+{lyw458372,wanxinyi.wxy,linyu.hl,minghua.wmh }@antgroup.com n.dong@uq.edu.au ;dcsdjs@nus.edu.sg 
+
+Abstract —Formal verification serves as a correctness oracle in many LLM-assisted code generation pipelines. However, its guar-antees are only as reliable as the formal specifications they check against. While LLMs can generate specifications at large scale, the resulting specifications are often redundant, inconsistent, incomplete, and structurally disorganized, shifting the bottleneck from specification generation to specification validation and organization. In this paper, we present SR EORG , a refinement-aware framework for reorganizing Hoare-style specifications, grounded in lattice theory. SR EORG treats specifications as logical objects ordered by refinement, constructs specification orders, removes semantically redundant specifications, and iden-tifies reuse opportunities where one implementation or proof can discharge multiple related specifications. When an expected domain structure is available, discrepancies between expected and recovered refinement relations can flag potential specification defects. We evaluate SR EORG on 32,407 Verus and Dafny specifications from three public benchmarks. SR EORG identifies about 15% redundant specifications and 961 specification orders. In the code-generation task, refinement-guided reuse achieves an average 20.94% task-reuse rate. 
+
+I. I NTRODUCTION 
+
+Large language models (LLMs) are changing how software is built. A common emerging practice, often called vibe coding [1]–[3], is to describe a program’s intended behavior in natural language and let an LLM generate an implementation directly. However, the resulting code may appear plausible while silently violating unstated assumptions or satisfying only an approximate interpretation of the user’s intent [4], [5]. For safety-critical and correctness-sensitive software, this motivates a shift from vibe coding to Specification-Driven Development [6], [7] (SDD). The intended behavior is first expressed as preconditions, postconditions, invariants, and auxiliary predicates. Specifications guide LLMs in program generation and validation. SDD introduces a new challenge: the quality of the gener-ated specifications. Formal verification tools provide strong guarantees only for the specifications they are asked to prove [8], [9]. A program may be verified against a spec-ification that is incomplete, overly restrictive, redundant, or inconsistent with the intended abstraction. In such cases, verification success can create a false sense of correctness .
+
+> §Corresponding author. Part of this work was conducted at Ant Group.
+
+This problem becomes more pressing when LLMs generate specifications at scale [10]–[12]. LLMs can produce hundreds of specifications and code in a single run, faster than ahuman expert can review. Yet LLM-generated specifications are often not ready for direct consumption by downstream code-generation or verification tools. They may express the same constraint in many syntactic forms, omit necessary assumptions, confuse a general concept with a special case, or produce a flat collection of specifications without clear relations among them. Therefore, the bottleneck shifts from specification generation to organization and validation. 
+
+This paper studies the problem: given a flat set of Hoare-style specifications, how can we remove semantic redundancy, recover the refinement structure, and surface suspicious spec-ifications before they are used in downstream tasks? Our key observation is that Hoare-style specifications are not merely pieces of text; they are logical objects ordered with relations. From a structuralist perspective, a specification is determined not only by its syntactic form, but also by the network of relations it induces with other specifications. A Hoare-style specification is characterized by the specifications it refines, the specifications that refine it, and the proof or implementa-tion obligations that can be transported along these relations. Thus, two syntactically different specifications are equivalent under certain refinement relations, whereas a specification that appears plausible locally may be exposed as suspicious when its expected refinement relations are missing or when it induces unexpected ones. We present SR EORG , a refinement-aware framework for reorganizing LLM-generated Hoare-style specifications. SR E-ORG first partitions specifications by function signature and checks the refinement relation within each group. Mutually implying specifications are placed in the same equivalence class, allowing SR EORG to remove semantic duplicates rather than only syntactic duplicates. Rather than inspecting each LLM-generated specification in isolation, SR EORG organizes specifications by their logical relations. The remaining speci-fications are then organized into a partially ordered structure, where edges represent implication-based refinement relation-ships. The structure serves as a semantic map of the specifi-cation space: refinement edges identify opportunities for code arXiv:2612.36505v1 [cs.SE] 22 Dec 2026 reuse, and abnormal structures may reveal potential defects. SR EORG is designed for large-scale specifications. It does not assume that LLM-generated specifications are correct or that any corresponding code is generated or provided. The soundness of the retained refinement edges depends on the trusted background theory and on the underlying prover suc-cessfully discharging implication queries. When an expected domain structure is available, deviations can be flagged for inspection; without such a reference, the recovered structure does not by itself determine whether a specification is defec-tive. We instantiate SR EORG for Verus and Dafny specifica-tions and evaluate it on 32,407 specifications from existing benchmarks. Our evaluation shows that SR EORG identifies 4,727 specifications as semantic duplicates and recovers 961 nontrivial specification orders. In downstream code generation across three datasets and three LLMs (GPT-5.5, Claude Haiku 4.5, and Qwen3.8-flash), SR EORG reduces aggregate token consumption by 23.33% relative to the baseline and achieves an average task-reuse rate of 20.94% across the nine dataset– model settings. This paper makes the following contributions:  
+
+> •
+
+We formulate refinement-aware reorganization for LLM-generated Hoare-style specifications and define a refinement-based structure over them, which we use to construct specification posets and lattices that support semantic redundancy identification, modular structure recovery, and implementation reuse.  
+
+> •
+
+We present SR EORG , an automated framework that mines refinement relations, reorganizes flat specification sets, and produces structured specifications for downstream code gen-eration and verification.  
+
+> •
+
+We evaluate SR EORG on Verus and Dafny specification datasets, showing its effectiveness in recovering structure and code generation tasks. II. P RELIMINARIES 
+
+This section introduces the logical foundation of SR EORG .We first define first-order assertions and Hoare-style function specifications, and then introduce refinement-based orderings for function and class specifications. 
+
+A. First-Order Assertions 
+
+We work with standard first-order logic [13]. Let F and P
+
+be disjoint sets of function and predicate symbols, respectively. Let v range over program variables and x over logical variables bound by quantifiers. Terms t and formulas φ are given by: 
+
+t ::= v | x | old( v) | f (t1, . . . , t n)
+
+φ ::= true | false | P (t1, . . . , t n) | t1 = t2 | ¬ φ | φ ∧ φ
+
+| φ ∨ φ | φ ⇒ φ | ∀ x.φ | ∃ x.φ. 
+
+Here f ∈ F and P ∈ P. The term old( v) is permitted only in postconditions. We fix a background theory T for the non-logical symbols. An admissible program state M assigns values to program variables over an interpretation satisfying 
+
+T . Logical variables are interpreted by the usual first-order variable assignment. For a finite set of formulas Φ, satisfaction is lifted pointwise: M ⊨ Φ ⇐⇒ ∀φ ∈ Φ. M ⊨ φ. 
+
+Equivalently, we identify Φ with the conjunction ⋀︁ Φ, where the empty conjunction is true .Postconditions may refer to both initial and final values of program variables. We write (M, M′) ⊨ Φ when formulas in 
+
+Φ are evaluated over a pair of states sharing the same inter-pretation of the non-logical symbols. An unqualified program variable is interpreted in the final state M′, while old( v) is interpreted as the value of v in the initial state M.
+
+B. Specifications 
+
+A Hoare-style function specification [14], [15] is a pair 
+
+Spec = ⟨Φpre , Φpost ⟩, where Φpre and Φpost are finite sets of formulas denoting the precondition and postcondition, respectively. Preconditions are evaluated over an initial state; postconditions are evaluated over a pair of initial and final states. For a function with a return value, the final observation 
+
+M′ includes a distinguished variable result interpreted as the returned value. Preconditions do not refer to this variable. Let M c
+
+−→ M′ denote that executing program c from state M terminates with final observation M′. We say that 
+
+c satisfies Spec in state M, written M, c ⊨ Spec , iff 
+
+M ⊨ Φpre =⇒ ∀M ′. M c
+
+−→ M ′ =⇒ (M, M′) ⊨ Φpost .
+
+Thus, specifications have a partial-correctness interpretation: if the precondition holds and execution terminates, the post-condition must hold. We write c ⊨ Spec iff M, c ⊨ Spec for every admissible initial state M.
+
+C. Refinement-based Ordering 
+
+We compare assertions interpreted in the same context. A 
+
+state context ranges over admissible single states, while a 
+
+transition context ranges over admissible pairs of initial and final states. Let κ ∈ { state , transition } denote the context. We write T |=κ ψ when ψ holds under every admissible interpretation and valuation in context κ; free variables are universally quantified. 
+
+Assertion ordering. For assertions φ1 and φ2 in the same context, define: φ1 ⊑κ φ2 ⇐⇒ T |=κ (φ1 ⇒ φ2).
+
+We omit the subscript κ when the context is clear and never compare assertions from different contexts directly. Under this convention, smaller elements are logically stronger: φ1 refines 
+
+φ2 when φ1 entails φ2. We write φ1 ≡ φ2 iff they mutually entail each other in the same context, and let [φ] denote the resulting equivalence class. Within either context, the lifted relation ⊑ is a partial order on equivalence classes of formulas. It induces a bounded distributive lattice: 
+
+[φ1] ⊓ [φ2] = [ φ1 ∧ φ2], [φ1] ⊔ [φ2] = [ φ1 ∨ φ2].
+
+Its bottom element is [false ], since false entails every formula, and its top element is [true ], since every formula entails true .For finite sets of formulas in the same context, define: 
+
+Φ1 ⊑κ Φ2 ⇐⇒ T | =κ(︂⋀︂ Φ1 ⇒⋀︂ Φ2)︂ .Specification ordering. We compare function specifications with compatible signatures and a fixed correspondence be-tween their input, output, and state observations. Thus, their preconditions are interpreted in a common state context and their postconditions in a common transition context. For Spec i = ⟨pre i, post i⟩, where pre i and post i abbreviate 
+
+Φpre i and Φpost i , respectively, define: 
+
+pre 2 ⊑ pre 1 post 1 ⊑ post 2
+
+⟨pre 1, post 1⟩ ⊑ s ⟨pre 2, post 2⟩ (1) The precondition premise uses the state context; the postcondi-tion premise uses the transition context. This componentwise behavioural-subtyping rule allows a refining specification to weaken the precondition and strengthen the postcondition. We write Spec 1 ≡s Spec 2 iff Spec 1 ⊑s Spec 2 and Spec 2 ⊑s
+
+Spec 1, and write [Spec ] for an equivalence class under ≡s.
+
+D. Ambient Specification Lattice 
+
+Consider all expressible Hoare-style specifications over a fixed compatible signature, quotiented by ≡s. The state-assertion and transition-assertion lattices are bounded and distributive. Reversing the precondition order and retaining the postcondition order therefore yields a bounded distributive lattice of specification classes. Its meet and join are: 
+
+⟨pre 1, post 1⟩ ⊓ ⟨ pre 2, post 2⟩ = ⟨pre 1 ∨ pre 2, post 1 ∧ post 2⟩,
+
+⟨pre 1, post 1⟩ ⊔ ⟨ pre 2, post 2⟩ = ⟨pre 1 ∧ pre 2, post 1 ∨ post 2⟩.
+
+These equations are understood modulo ≡s. The bottom and top elements are: 
+
+⊥s = [ ⟨true , false ⟩], ⊤s = [ ⟨false , true ⟩].
+
+Here ⊥s is the strongest element in the componentwise order. Its precondition holds in every state, but no terminating execu-tion can establish its postcondition. Under partial-correctness semantics, a program with no terminating executions never-theless satisfies it. Dually, ⊤s is the weakest element: its precondition is false, so it imposes no obligation on a program. 
+
+Definition 1 (Specification Poset) . Let X be a set of Hoare-style specifications with compatible signatures and a common observation vocabulary. The relation induced by ⊑s on X / ≡s
+
+is reflexive, antisymmetric, and transitive. Thus, (X / ≡s, ⊑s)
+
+is a partially ordered set. 
+
+The ideal order on X / ≡s, containing all valid refinement relations between specifications in X , is an induced sub-poset of the ambient specification lattice. It need not itself be a lattice: the meet or join of two elements may be absent from X . The relations established by an automated prover need not recover this entire ideal order. Provided that every accepted proof obligation is valid, the transitive closure of the established relations is sound with respect to the ideal order. Failure to establish a relation does not, by itself, establish incomparability. Mathematically, a finite collection can be ex-tended to its lattice closure by adding missing meets and joins. The sublattice generated by a finite collection is finite because the ambient lattice is distributive. Throughout this paper, we use specification order for the order over input specifications and reserve specification lattice for the ambient lattice or an explicitly constructed lattice closure. The implementation represents the proved portion of the specification order; we do not infer absent relations from failed proof attempts. 
+
+E. Class Specification Ordering 
+
+A class specification is a tuple C = (Σ , Inv, Init, S), where 
+
+Σ is a set of typed attribute variables; Inv is a finite set of class invariants intended to hold in visible object states; Init is an initialization assertion intended to hold after construction; and 
+
+S maps method names to Hoare-style specifications. We write 
+
+dom( S) for the set of methods for which specifications are provided. Let State(Σ) be the set of well-typed assignments to the attributes in Σ. Consider 
+
+C1 = (Σ 1, Inv 1, Init 1, S1), C2 = (Σ 2, Inv 2, Init 2, S2).
+
+An abstraction function from C1 to C2 has type 
+
+α : State(Σ 1) → State(Σ 2).
+
+For a superclass state assertion A and postcondition Q, the pullback α∗ is characterized by 
+
+s ⊨ α∗(A) ⇐⇒ α(s) ⊨ A, 
+
+(s, s ′) ⊨ α∗(Q) ⇐⇒ (α(s), α (s′)) ⊨ Q. 
+
+The pullback of a method specification applies these trans-lations to its precondition and postcondition, respectively, leaving method arguments and return values unchanged. We require the abstraction to map admissible states to admissible states and the required pullbacks to be expressible in the assertion language. Specifications of corresponding methods must have compatible argument and return types. We write C1 ⊑c C2 when there exists such an abstraction function α satisfying: 
+
+α : State(Σ 1) → State(Σ 2) Inv 1 ⊑ α∗(Inv 2)
+
+Init 1 ⊑ α∗(Init 2) dom( S2) ⊆ dom( S1)
+
+∀m ∈ dom( S2). S1(m) ⊑s α∗(S2(m)) (Σ 1, Inv 1, Init 1, S1) ⊑c (Σ 2, Inv 2, Init 2, S2) (2) The invariant and initialization premises require the subclass assertions to imply the corresponding superclass assertions after abstraction. The method premise requires each super-class method to be provided with a compatible specification: the subclass method may accept more inputs and guarantee stronger outputs. The identity state abstraction witnesses re-flexivity. If α witnesses C1 ⊑c C2 and β witnesses C2 ⊑c C3,their composition witnesses the corresponding relation from C1
+
+to C3. In particular, pullback is compatible with composition: 
+
+α∗(β∗(A)) ≡ (β ◦α)∗(A), where equivalence is logical equiv-alence for assertions and componentwise logical equivalence for specifications. Pullback also preserves refinement. Hence 
+
+⊑c is a preorder. Mutual refinement induces an equivalence relation ≡c, and quotienting by ≡c yields a partial order. III. M OTIVATING EXAMPLE 
+
+Consider a drawing system that reasons about shapes de-scribed by four ordered points. An LLM produces the flat collection of Verus specifications in Fig. 1. 
+
+A. Predicate Relations 
+
+Equivalence Relation. The predicate is_parallelogram 
+
+(line 17) describes a parallelogram uses parallel opposite sides while paralgram_diag (line 25) using diagonals that bisect one another. Under the usual exact coordinate definitions of these geometric operations, and the shared non-degeneracy conditions supplied by well_formed_quad ,each characterization implies the other: is parallelogram ≡
+
+paralgram diag . These predicates can therefore occupy one equivalence class in the recovered order. 
+
+Direct Relation. The body of is_rhombus (line 29) explic-itly contains is_quadrilateral(a,b,c,d) (line 14) as a conjunct. Hence is rhombus ⊑ is quadrilateral . This implication follows directly from the syntax of the predicate body; no geometric lemma is needed. 
+
+Structural Relation. The body of is_square (line 37) contains the same predicate conjuncts as is_rectangle 
+
+(line 33), together with all_sides_equal . Although 
+
+is_square does not call is_rectangle , containment of the normalized conjunct sets establishes is square ⊑
+
+is rectangle . This relationship requires comparison of the two bodies rather than a lookup for an explicitly named predicate. 
+
+Inferred Relation. The definition of is_rhombus does not mention is_parallelogram . Nevertheless, for four distinct, appropriately non-degenerate points in Euclidean ge-ometry, four equal successive sides imply that opposite sides are parallel. Given the corresponding coordinate definitions or verified lemmas, the entailment query establishes 
+
+is rhombus ⊑ is parallelogram .
+
+Unlike the preceding dependencies, this implication requires geometric reasoning. It also has a concrete use: a caller that has proved is_rhombus(a,b,c,d) can use the verified impli-cation to discharge the is_parallelogram(a,b,c,d) 
+
+precondition of comp_area (line 42). 
+
+B. Specification Refinement 
+
+The two area functions have the same signature and guar-antee the same result, but comp_area2 requires a rect-angle whereas comp_area requires only a parallelogram. Since is rectangle ⊑ is parallelogram , the precondition of 
+
+comp_area2 implies that of comp_area . Their postcondi-tions are identical. By the Hoare-style specification ordering in Sec. II, Spec (comp_area ) ⊑s Spec (comp_area2 ). Conse-quently, an implementation verified against the comp_area 
+
+contract can be reused where the comp_area2 contract is required. Notice the direction: requiring only a parallelogram gives comp_area the broader input domain.                                                                                                                                                                                                          
+
+> 1spec fn triangle_height(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 2distinct4(a, b, c, d)
+> 3&& !collinear(a, b, c)
+> 4&& collinear(b, c, d)
+> 5&& perpendicular(a, d, b, c)
+> 6}
+> 7// Spurious link to the triangle_height spec
+> 8spec fn well_formed_quad(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 9distinct4(a, b, c, d)
+> 10 && !collinear(a, b, c)
+> 11 && !collinear(a, b, d)
+> 12 && !collinear(a, c, d)
+> 13 }
+> 14 spec fn is_quadrilateral(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 15 well_formed_quad(a, b, c, d)
+> 16 }
+> 17 spec fn is_parallelogram(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 18 is_quadrilateral(a, b, c, d)
+> 19 && opposite_sides_parallel(a, b, c, d)
+> 20 }
+> 21 // Missing link to the is_parallelogram spec
+> 22 spec fn paralgram_sides(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 23 opposite_sides_equal(a, b, c, d)
+> 24 }
+> 25 spec fn paralgram_diag(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 26 well_formed_quad(a, b, c, d)
+> 27 && diagonals_bisect(a, b, c, d)
+> 28 }
+> 29 spec fn is_rhombus(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 30 is_quadrilateral(a, b, c, d)
+> 31 && all_sides_equal(a, b, c, d)
+> 32 }
+> 33 spec fn is_rectangle(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 34 is_parallelogram(a, b, c, d)
+> 35 && all_angles_right(a, b, c, d)
+> 36 }
+> 37 spec fn is_square(a:Pt,b:Pt,c:Pt,d:Pt) -> bool {
+> 38 is_parallelogram(a, b, c, d)
+> 39 && all_angles_right(a, b, c, d)
+> 40 && all_sides_equal(a, b, c, d)
+> 41 }
+> 42 fn comp_area(a:Pt,b:Pt,c:Pt,d:Pt) -> (result: int )
+> 43 requires
+> 44 is_parallelogram(a, b, c, d),
+> 45 ensures
+> 46 result == signed_area(a, b, c, d),
+> 47 {/* implementation omitted */ }
+> 48 fn comp_area2(a:Pt,b:Pt,c:Pt,d:Pt) -> (result: int )
+> 49 requires
+> 50 is_rectangle(a, b, c, d),
+> 51 ensures
+> 52 result == signed_area(a, b, c, d),
+> 53 {/* implementation omitted */ }
+
+Fig. 1: Flat geometric specifications (abridged). 
+
+C. Consistency Diagnosis 
+
+A spurious edge. The written triangle_height predicate (line 1) requires b, c, d to be collinear and ad to be perpendic-ular to their line. In contrast, well_formed_quad (line 8) excludes three collinear triples but forgets ¬collinear (b, c, d ).The written predicates therefore imply triangle height ⊑
+
+is quadrilateral . It is spurious relative to the intended shape hierarchy if the user requires every triple of quadrilateral vertices to be non-collinear. Comparing the proved edge with that requirement points to the omitted condition in 
+
+well_formed_quad ; the system cannot infer the user’s geometric intent from the predicate names alone. 
+
+A missing edge. Opposite sides having equal lengths are often used as another characterization of a parallelogram. One might therefore expect paralgram sides ⊑ paralgram diag ,
+
+and ultimately equivalence between these two predicates. The expectation does not hold for the written specifications. The body of paralgram_sides (line 22) checks only opposite-side lengths. For a = (0 , 0) , b = (1 , 0) , c = (0 , 1) , d =(1 , 1) , we have |ab | = |cd | and |bc | = |da |, but the diagonals 
+
+ac and bd have different midpoints. The four successive edges form a self-intersecting shape. This is a counterexample to the expected implication, rather than merely an SMT timeout. If the intended domain admits only simple, non-degenerate quadrilaterals, paralgram_sides needs that point-order condition before the familiar geometric characterization ap-plies. Adding only the current well_formed_quad pred-icate would not repair this example: these four points also satisfy all of its written non-collinearity checks. The absent edge therefore directs attention to a missing shape assumption. 
+
+D. Modular Identification 
+
+In object-oriented programming style, we want to extract modular structure from the flat geometric specification set for the drawing system. Fig. 2 illustrates how Quadrilateral ,
+
+Parallelogram , Rectangle , Rhombus , and Square 
+
+modules are constructed. 
+
+Shape-based candidate grouping. We first identify isomor-phic specification orders among the resulting orders from Sec. III-B. As shown in Fig. 2, we group two partially ordered sets over functions of the types (Pt, Pt, Pt, Pt) → bool and (Pt, Pt, Pt, Pt) → int . We omit quadrilateral_area() , rhombus_area() , and 
+
+square_area() in Fig. 1 as they share the same format as 
+
+comp_area() and comp_area2() .
+
+Semantic compatibility checking. Next, we group aligned invariants and specifications across candidate groups into n sets. For example, is_quadrilateral() and 
+
+quadrilateral_area() are grouped into Cquad ;
+
+is_parallelogram() and comp_area() are grouped into Cparal . Here, five nodes in the isomorphic order structure; therefore, five sets. Then, we check whether the definitions and context are semantically compatible in each set. For example, we check whether the definitions of Pt ,
+
+all_sides_equal() , and other shared predicates are semantically equivalent in two orders. 
+
+Modular construction. Then, we apply Eq. 2 to check whether the ⊑c relation holds for each pair of candidate groups, such as Cparal ⊑c Cquad . Given all edges verified by the ⊑c relation, we identify each candidate group as a module. For example, we construct Cquad as a Quadrilateral module with an invariant is_quadrilateral() and a method 
+
+quadrilateral_area() . The ⊑c relation indicates the inheritance of two groups, such as Quadrilateral being the superclass of Parallelogram ; similarly for Square 
+
+and Rectangle , and etc .IV. M ETHODOLOGY 
+
+Fig. 3 illustrates the overall workflow of SR EORG . First, it takes a flat collection of formal specifications as input. Second, it performs the specification mining that partitions the input specifications by function signature, so that spec-ifications written over the same logical context are compa-rable for refinement ordering; checks pairwise implication relations within each signature-based partition; collapses mu-tually equivalent specifications into canonical representatives; and organizes the remaining representatives into a partially ordered set induced by ⊑s. Third, SR EORG structurally and semantically merges aligned orders across different function signatures into potential class-level modules. Finally, SR EORG 
+
+labels potential specification defects from the inconsistency between the recovered order and expected domain structures, and sends them to humans for manual diagnosis and validation. 
+
+A. Specification Relation Mining 
+
+In this step, SR EORG identifies equivalent duplicates and constructs a partially ordered set to describe refinement rela-tions among the specifications via the following steps. 
+
+1) Signature-Based Partitioning: SR EORG first partitions the input specifications according to their function type signa-tures. Specifications with the same function type signature will be grouped together. For example, comp_area() in Fig. 1 has the signature (Pt, Pt, Pt, Pt) → int . Given a new function with four parameters with different names but also of type Pt and returning a value of type int , it will be grouped with comp_area as they have the same type signature. This step is necessary because the next step pairwise com-pares the implication relation of two specifications; however, specifications with different signatures are not directly compa-rable in terms of their variables, parameters, return values, and post-state observations from different logical contexts. This step effectively avoids ill-typed implication queries between incomparable specifications in the next step. 
+
+2) Refinement Relation Construction: SR EORG checks the refinement relation of ⊑s between each pair of specifications from the same signature group. Specifically, for any two Hoare-style specifications S1 = ⟨pre 1, post 1⟩ and S2 =
+
+⟨pre 2, post 2⟩, SR EORG constructs two logical implication queries, S1 ⊑s S2 and S2 ⊑s S1, defined in Eq. 1, and verifies them using an SMT solver or a backend verifier. The verified relations will form a directed graph inside a signature group, where an edge from S1 to S2 indicates that S1 ⊑s S2.
+
+3) Equivalence Quotienting: In this step, SR EORG iden-tifies semantic equivalence quotients, ≡s, among specifica-tion refinement relations. Recall that two specifications are semantically equivalent when they mutually imply each other: 
+
+S1 ≡s S2 iff S1 ⊑s S2 ∧S2 ⊑s S1. As discussed in Sec. II, if S1 ≡s S2, then for any implementation c, c ⊨ S1 holds if and only if c ⊨ S2 holds. Intuitively, they are describing the same functionality. For each equivalence class, SR EORG 
+
+keeps one canonical representative and marks and removes the remaining specifications as redundant. The representative can be chosen by a deterministic rule, such as the earliest occurrence, the shortest normalized formula, or the solver-normalized form. After quotienting, every remaining pair of specifications is non-equivalent. It turns semantic equivalence $$is\_quadrilateral()$$  
+
+> $$is\_parallelogram()$$
+> $$is\_rectangle()$$
+> $$comp\_area()$$
+> $$comp\_area2()$$
+> $$Quadrilateral:\{is\_quadrilateral(a, b, c, d): bool,$$
+> $$Parallelogram:\{...\}$$
+> $$Rectangle:\{...\}$$ $$Rhombus:\{...\}$$
+> $$Square:\{...\}$$
+> Modular Construction Shape-based Candidate Grouping
+> $$is\_square()$$
+> $$is\_rhombus()$$
+> $$(Pt, Pt, Pt, Pt) \rightarrow bool$$ Signature:
+> $$square\_area()$$
+> $$quadrilateral\_area()$$
+> $$rhombus\_area()$$
+> $$(Pt, Pt, Pt, Pt) \rightarrow int$$ Signature:
+> ......
+> Semantic Compatibility Checking
+> $$...,$$
+> $$quadrilateral\_area(a,b,c,d):int\}$$
+
+Fig. 2: Shape-based recovery of specification modules. Given multiple specification orders with the same relational structures, SR EORG aligns specification nodes across modules and groups them into class-level candidates Cquad , . . . , C square .
+
+Fig. 3: An overview of SR EORG 
+
+into syntactic uniqueness, thereby making the subsequent partial order construction antisymmetric. 
+
+4) Partial Order Construction: Now, SR EORG uses re-maining refinement relations to construct a partial order over the representatives. The relation ⊑s is reflexive and transi-tive by construction. Antisymmetry holds because each ≡s-equivalence class has been collapsed into a single represen-tative. Therefore, the remaining specifications must form a partial order. SR EORG represents this partial order as a Hasse diagram by removing transitive edges. Each edge S1 → S2
+
+denotes that S1 ⊑s S2 and there is no intermediate specifi-cation Sm such that S1 ⊑s Sm ⊑s S2. The edge is directed from the stronger specification to the weaker one. Thus, lower nodes correspond to stronger specifications, and upper nodes correspond to weaker specifications. The bottom element, if present, is the strongest specification in the group, while the top element is the weakest. In the rest of the paper, we refer to this structure as a specification order. When the order admits the required meet and join operations, it can also be viewed as a specification lattice. 
+
+5) Reuse Specifications via the Order: SR EORG identifies reusable relations from partially ordered specifications by ⊑s.Consider two specifications S1 and S2 with the same function signature. If S1 ⊑s S2, then every implementation satisfying 
+
+S1 also satisfies S2. In any state satisfying pre 2, the impli-cation pre 2 ⇒ pre 1 ensures that the implementation of S1
+
+is applicable. After execution, the implementation establishes 
+
+post 1, and the implication post 1 ⇒ post 2 ensures that the requirement of S2 also holds. Therefore, the implementation of the stronger specification S1 can be reused to discharge the weaker specification S2. This gives a bottom-up (stronger-first) generation order in specification-based code generation. Weaker specifications can then be satisfied via reuse of stronger ones, without the need to generate from scratch. Reusing is sound with respect to the properties expressed in the specifications (as we prove in Sec. IV-D). For properties not in the functional specification, such as efficiency, reusing might be undesirable. For example, return_element() 
+
+returns an arbitrary element of the array in O(1) . Reusing the implementation from min_array() also satisfies it, but in O(n) complexity. When efficiency does matter, it should be stated in the specification itself. Then, the previous reuse relation may no longer hold. 
+
+B. Module Identification and Recovery 
+
+The specification order only captures relations among spec-ifications with the same function signature. However, other relations, such as object-oriented modular abstractions, are typically hidden in methods with different signatures. To solve this, SR EORG further identifies class-level structure, i.e. 
+
+module abstractions, among the flat specification set via the following two steps. 
+
+1) Shape-Based Candidate Grouping: Recall that relation mining identifies specification posets and represents the order as Hasse diagrams. Here, SR EORG groups the specification orders by the shape of their Hasse diagrams. Two orders are shape-compatible if their Hasse diagrams are isomorphic. Formally, X1 and X2 are shape-compatible , if there is a bijection f : X1 → X2 such that for all s1, s 2 ∈ X1:
+
+s1 ⊑s s2 ⇔ f (s1) ⊑s f (s2). Isomorphism is solvable in quasi-polynomial time [16]. SR EORG then treats each shape-compatible order group as a candidate module. Intuitively, the shape-based grouping lifts the reuse relations at the function level to potential abstract inheritance relations at the module level. We observed that the shape alone is not sufficient for module recovery. A direct counterexample is that any order with two elements can be grouped because they are all in the shape a ⊑s b. Therefore, SR EORG passes each shape-based candidate group to a semantic compatibility check. 
+
+2) Semantic Compatibility Checking: SR EORG checks whether the aligned nodes in each shape-based candidate group are semantically compatible. Intuitively, specifications aligned at the same position should describe the same abstrac-tion level. Semantic compatibility can be supported by shared predicates, shared invariants, or common domain concepts. Given a candidate group G and an alignment location loc , let 
+
+Mloc be the set of specifications located at loc across all orders in G. SR EORG semantically checks whether Mloc forms a compatible context of object invariants, abstraction predicates, and class-level concepts under Eq. 2. Algorithm 1 shows the overall process of module identifica-tion, including shape-based candidate grouping and semantic compatibility checking . We take a specification order set L
+
+as the input and return the resulting module orders C. The GROUP BYSHAPE function (line 2) partitions L into groups of structurally isomorphic orders, so that every order within a group shares the same shape and node positions. For each group g (lines 3–18), the algorithm builds a single module order Cg . It first picks an arbitrary reference order l0 ∈ g
+
+(line 4) and initialises Cg as an empty order isomorphic to 
+
+l0 (line 5), so that Cg inherits the shared shape. For every node (loc, p 0) of the reference order, it initializes an empty method set Mp0 (line 7) and, iterating over all orders sl in the group (lines 8–10), collects the specification s = sl (loc )
+
+located at the same position. Because each order corresponds to one function signature, the gathered specifications carry distinct signatures and together constitute the methods of a single module. Finally, the algorithm validates the constructed module order (lines 13–18). For every edge (p, q ) of Cg , it checks whether the module ordering ⟨Mp⟩ ⊑ c ⟨Mq ⟩ holds (line 15), and if any edge fails, Cg is rejected. This check confirms the ordering and lifts to the module-level relation ⊑c
+
+defined in Eq. 2. Only module orders that pass this validation are added to the result C (lines 16–17). After all groups are processed, SR EORG returns the module order set C (line 19). Identified modules from Algorithm 1 are always seman-tically correct (see Sec. IV-D); however, the solution from GROUP BYSHAPE is not unique. Specifically, if there is a shape-compatible order group of size n whose shapes contain 
+
+2m rotationally symmetric nodes, there will be 2mn align-ments when getting nodes by location (at line 6); therefore, 
+
+2mn solutions. All of those solutions are semantically correct but may be beyond users’ intentions, which requires manual confirmation. However, we observe that the likelihood of hav-ing a rotationally symmetric structure is very low, especially when the order size is large, which makes this limitation acceptable. In evaluation, we found that only 143 out of 961 orders are rotationally symmetric in 14 shape-based groups. 
+
+Algorithm 1 Module Identification Algorithm                                                                                           
+
+> Input: L: a set of specification orders
+> Output: C: a set of module orders
+> 1: C← ∅
+> 2: G←GROUP BYSHAPE (L)▷partition Linto structurally isomorphic groups
+> 3: for all g∈Gdo
+> 4: l0←g▷choose a reference order
+> 5: Cg←init an empty isomorphic module order from l0
+> 6: for all (loc, p 0)∈getNodes( l0)do
+> 7: Mp0← ∅ ▷Init a method set for a module
+> 8: for all sl ∈gdo
+> 9: s←sl (loc )▷Get the spec in order sl
+> 10: Mp0←Mp0∪ { s}
+> 11: Cg(loc )←Mp0
+> 12: check ←true
+> 13: for all (p, q )∈getEdges( Cg)do
+> 14: if ¬verify ⟨Mp⟩ ⊑ c⟨Mq⟩then
+> 15: check ←f alse
+> 16: break ▷validate if Cgcorrect
+> 17: if check then
+> 18: C←C∪ { Cg}
+> 19: return C
+
+C. Consistency Diagnosis 
+
+Previous steps reveal refinement and modular relations among a flat set of specifications; consistency diagnosis will determine whether these relations match users’ intent. To describe users’ intent, an expected order should be supplied through domain knowledge or design constraints. The com-parison exposes two kinds of mismatches. An unexpected relation is a proven refinement or equivalence that conflicts with the expected order, including specifications expected to be incomparable. A missing relation is a refinement expected by the domain structure for which SR EORG obtains no proof. Determining whether a mismatch is a specification defect requires manual validation. SR EORG does not identify defects or repair the specification automatically. 
+
+D. Soundness and Completeness a) Soundness: Assuming the soundness of backend SMT solvers, SR EORG is sound in that every reported redundancy, reuse, and module relation is semantically correct. 
+
+Theorem 1 (Soundness theorem) . Let Spec 1, Spec 2 ∈ X σ . (1) If Spec 2 is reachable from Spec 1 in the specification poset, then Spec 1 ⊑s Spec 2, and c ⊨ Spec 1 implies c ⊨ Spec 2 for every implementation c. (2) If Spec 1 and Spec 2 are merged, then Spec 1 ≡s Spec 2, and c ⊨ Spec 1 ⇐⇒ c ⊨ Spec 2 for every c. (3) If Algorithm 1 returns Cg , then ⟨Mp⟩ ⊑ c ⟨Mq ⟩
+
+for all nodes p, q of Cg such that q is reachable from p.Proof. Accepted queries are valid, and ⊑s and ⊑c are pre-orders. Hence relations proved on edges extend to paths, and transitive reduction preserves reachability. Merged spec-ifications are mutually reachable, so they refine each other. For implementations, let c ⊨ Spec 1 and M ⊨ pre 2. Since 
+
+pre 2 ⊑ pre 1, we have M ⊨ pre 1, so every terminating Dataset #Spec #Valid Spec Spec Lines max min avg SAFE [17] 24,828 24,656 130 10 22.62 VeruSyn-algo [18] 7,396 4,838 301 9 27.75 Vericoding-dafny [19] 3,029 2,913 165 11 22.97 Total 35,253 32,407 301 9 23.42 
+
+TABLE I: Summary of our benchmarks. execution M c
+
+−→ M ′ satisfies (M, M′) ⊨ post 1, and therefore 
+
+post 2 because post 1 ⊑ post 2. Thus c ⊨ Spec 2; applying this in both directions gives (2). For (3), Algorithm 1 returns Cg
+
+only if the class-order query is accepted for every edge. 
+
+b) Completeness: SR EORG is incomplete and only re-ports a sub-order of the ideal order: it may miss redundancy, reuse, or module components, but it never asserts a false relation. There are two sources of incompleteness. First, the backend SMT solver is incomplete and may reject valid queries due to the complexity or certain patterns of the formula (Sec. VII will show a detailed example). Second, module recovery finds only hierarchies whose per-signature orders are isomorphic under the chosen alignment and whose edges all pass validation; methods absent from some orders are excluded. This incompleteness is acceptable, as such a dangling function derives no benefit from any inheritance relations in downstream program generation steps. V. E VALUATION 
+
+In this section, we evaluate the effectiveness and efficiency of SR EORG and answer the following research questions:  
+
+> •
+
+RQ1: Can SR EORG effectively identify redundant specifi-cations within a set of discrete specifications?  
+
+> •
+
+RQ2: How many refinement relations can SR EORG expose?  
+
+> •
+
+RQ3: To what extent does SR EORG improve LLM-based code generation over the original specifications? 
+
+A. Experiment Settings a) Benchmarks: We construct a benchmark of 32,407 valid tasks, summarized in Tab. I. The benchmark includes 29,494 Verus specifications from SAFE [17] and VeruSyn-algo [18] datasets, and 2,913 Dafny specifications from Veri-coding [19]. The original purpose of these datasets is to train LLMs to write correct Verus or Dafny specifications. They include LLM prompts, input code, and output code with verified specifications for each task. In our case, we aim to mine relations from numerous specifications without referring to the actual code. So, we adapt these datasets by using only the Verus and Dafny specifications as our inputs and their code as reference implementations. From 35,253 tasks, we exclude 1,650 tasks whose Verus or Dafny verifications failed and 1,196 tasks whose specifications are not in a standard format with explicit requires and ensures clauses, and construct a benchmark of 32,407 valid test cases.                             
+
+> # Duplicates 23456-10 >10 Total SAFE 845 255 137 69 99 12 4,202 / 24,656 VeruSyn-algo 142 34 11 400450 / 4,838 Vericoding-dafny 20 7201075 / 2,913
+
+TABLE II: Number of redundant specification clusters in different sizes of duplicates in the benchmark. 
+
+b) Experimental Setup: SR EORG is implemented in Python and Rust code with Verus (0.2026.06.14.4ea7d0f) and Dafny 4.11.0. All experiments are conducted on a server running Ubuntu 22.04.5 LTS, with a 20-core Intel(R) Xeon(R) w7-2475X CPU, 256 GB of RAM, and 6 TB of disk space. 
+
+B. RQ1: Effectiveness on Redundancy Identification 
+
+In Sec. IV-A3, we define a predicate or specification as redundant if and only if there exists another specification or predicate in the set that is logically equivalent under the ≡s
+
+relation. Since the time complexity of this step is O(n2), the execution time can be hours when n is large, such as 32,407 in our dataset. To speed up execution, we apply a divide-and-conquer step. Specifically, we first randomly divide the dataset into 33 chunks each containing around 1k specifications, and perform specification mining in each chunk. Then, we collect all unique dangling specifications that do not belong to any clusters and combine them with the representative specification from each cluster to form a cross-reference set. Then, we perform the specification mining again in the cross-reference set. The divide-and-conquer step does not reduce the time complexity, but it reduces the execution time in practice. Intuitively, if a and b lie in chunks A and B, their relation 
+
+a ≡s b can be inferred from a ≡s rep (A) ≡s rep (B) ≡s b
+
+in the specification mining over the cross-reference set; the same holds for ⊑s, followed by transitive reduction. Single implication checking takes 0.04s on average; a single chunk under 16-thread parallel execution takes about 18 minutes on average. Tab. II shows the number of redundant specifications SR EORG identifies from the benchmark. Duplicate numbers in the column represent the number of specifications that are mutually equivalent. The numbers in the table represent the number of specification clusters for each size. Overall, SR EORG identifies 14.59% (4,727 out of 32,407) redundant specifications. Note that redundancies in Tab. II are common for code datasets and do not indicate the quality of the original datasets. Those original datasets are built for training LLMs, where logically equivalent specifications in different formats and with different code implementations are acceptable. 
+
+C. RQ2: Effectiveness on Relation Mining 
+
+Tab. III reports the distribution of specification order sizes generated by SR EORG on the 33 benchmark chunks. Al-though the input specifications are originally presented as a flat collection, SR EORG is able to recover a substantial number of semantic relations among them. Overall, SR EORG 
+
+constructs 961 non-trivial orders, grouping 7.94% (2572 out of 32,407) specifications into orders with at least two nodes. Dataset #Spec Order #Spec #Spec Nodes per order 2 3 4 5 6-10 >10 SAFE 717 1934 477 127 50 29 31 3VeruSyn-algo 230 597 153 52 10 7 7 1Vericoding-dafny 14 41 8 4 0 1 1 0Total 961 2572 638 183 60 37 39 4
+
+TABLE III: Statistics of generated specification orders from SR EORG on the benchmark. This result suggests that even algorithm-oriented benchmarks, such as sorting, searching, and list-processing tasks, contain considerable latent structure that is not explicit in the original benchmark organization. In total, 638 orders contain two specification nodes and 183 orders contain three nodes. This is expected because many benchmark specifications are designed for independent programming tasks and therefore only admit local refinement. Beyond these small cases, SR EORG identi-fies 140 orders with at least four nodes, including 43 orders with more than five nodes. These larger orders indicate that some benchmarks contain richer refinement structures, where they can be organized into a shared hierarchy. 
+
+D. RQ3: Effectiveness on Code Generation 
+
+We first build three lightweight downstream specification-based code generation agents: 
+
+1) baseline: The agent takes each individual specification and generates the code with a maximum of n attempts. 
+
+2) relation-aware: The agent takes one order cluster mined by SR EORG with all the specifications and generates code for all specifications at one time with n attempts. 
+
+3) SR EORG : For each order cluster, the agent a) takes the bottom specifications; b) generates code; c) if the generated code passes Verus’s or Dafny’s verification, it will be directly reused for the specifications in upper positions of the speci-fication order; d) if the generated code fails verification in n
+
+attempts, it gets the next upper specification and repeats steps b) - d) till functions in the whole order are generated. We set n to 5 and compare the performance of three agents in the benchmark under three LLMs: GPT-5.5, Claude Haiku 4.5, and Qwen3.8-flash. Tab. IV reports the results. Success@1 is the fraction of tasks solved on the first attempt, and Success@5 is the fraction solved within five iterations. Avg. tokens is the total number of input and output tokens consumed per task, averaged over all tasks, both successful and failed. Reused tasks are tasks that SR EORG solves entirely through code reuse, without any LLM call, which applies only to the SR EORG setting agent. Avg. reused LoC is the average number of reused lines of code per reused task. We observe that the relation-aware setting reduces token consumption because the agent can process related specifi-cations together. However, simply providing the refinement relation as extra prompt context does not consistently improve the success rate. This suggests that the refinement relation is useful, but asking the LLM to reason over an entire order at once may also introduce additional complexity. SR EORG 
+
+reduces average token consumption because it safely reuses                                                                                                                                                                                                 
+
+> 1// No. 59 in chunk 6
+> 2fn find_max(arr: Vec<i32>) -> (result: i32)
+> 3requires
+> 4arr@.len() >0,
+> 5ensures
+> 6arr@.contains(result), forall |i: int |0<= i < arr@ .len() ==> result >= arr@[i],
+> 7{... }
+> 8// No. 74 in chunk 6
+> 9fn find_element(arr: Vec<i32>) -> (result: i32)
+> 10 requires
+> 11 arr@.len() >0,
+> 12 ensures
+> 13 arr@.contains(result),
+> 14 {... }
+> 15 // No. 168 in chunk 6
+> 16 fn find_min(array: Vec<i32>) -> (min_element: i32)
+> 17 requires
+> 18 array@.len() >0,
+> 19 ensures
+> 20 min_element == array@[0] || exists |i: int | 0 <= i < array@.len() && min_element == array@[i], forall |i: int |0<= i<array@.len() ==> min_element <= array@[i],
+> 21 {... }
+> 22 // No. 314 in chunk 6
+> 23 fn min_array(arr: Vec<i32>) -> (ret: i32)
+> 24 requires
+> 25 arr@.len() >0, forall |i: int |0<= i<arr@.len() ==> arr[i] >= i32::MIN && arr[i] <= i32::MAX,
+> 26 ensures
+> 27 exists |i: int |0<= i<arr@.len() && ret == arr[i ], forall |j: int |0<= j<arr@.len() ==> ret <= arr[j],
+> 28 {... }
+> 29 // No. 866 in chunk 6
+> 30 fn find_element_in_rotated_array(arr: Vec<i32>) -> (ret: i32)
+> 31 requires
+> 32 arr@.len() == 10, forall |i: int |0<= i< arr@.len() ==> 1<= arr@[i] && arr@[i] <= 100, forall |i: int ,j: int |0<= i<j<arr@.len() ==> arr@[i] != arr@[j], arr@.len() >0,
+> 33 ensures
+> 34 arr@.contains(ret),
+> 35 {... }
+
+Fig. 4: An example set of specifications from VeruSyn-algo. verified code from stronger specifications for more general specifications in the order without the need to ask LLMs for those tasks. The arithmetic mean of the code-reuse rates across the nine settings is approximately 20.94%. Overall, SR EORG 
+
+outperforms the baseline on most of the benchmarks with a high success rate and avoiding repeated generation for a non-trivial portion of tasks. The average reused LoC reveals how each model writes the code. A one-liner and a long loop implementation can both satisfy the same specification, so the same dataset yields different reused LoC averages. We observe that this model-writing style is preserved across datasets. VI. C ASE STUDY 
+
+Code Reusing. Fig. 4 presents the specifications of a five-spec-node cluster identified in the relation mining step with the lattice shown in Fig. 5, where summarized specifications are next to the nodes. Specifically, No.74 test case returns an arbitrary value from a non-empty array; No.314 and No.59 return the minimum and maximum value from a non-empty array, respectively; No.168 returns either the first element or the minimum value; and No.866 returns an element but Dataset Total Model Setting Success@1 Success@5 Avg. Tokens Reused Tasks Avg. Reused LoC SAFE 506 GPT-5.5 Baseline 301 (59.49%) 336 (66.40%) 4929.10 - -Relation-aware 230 (45.45%) 326 (64.43%) 3745.16 - -SR EORG 301 (59.49%) 340 (67.19%) 4729.23 82 (16.21%) 17.24 Claude Haiku 4.5 Baseline 96 (18.97%) 110 (21.74%) 6017.90 - -Relation-aware 104 (20.55%) 115 (22.73%) 806.54 - -SR EORG 124 (24.51%) 134 (26.48%) 5625.73 45 (8.89%) 5.24 Qwen3.8-flash Baseline 206 (40.71%) 212 (41.90%) 3586.58 - -Relation-aware 138 (27.27%) 142 (28.06%) 1522.95 - -SR EORG 209 (41.30%) 212 (41.90%) 1509.52 56 (11.07%) 3.16 VeruSyn-algo 266 GPT-5.5 Baseline 223 (83.83%) 244 (91.73%) 3155.75 - -Relation-aware 205 (77.07%) 247 (92.86%) 2162.07 - -SR EORG 230 (86.47%) 247 (92.86%) 1919.35 110 (41.35%) 21.08 Claude Haiku 4.5 Baseline 85 (31.95%) 153 (57.52%) 3872.41 - -Relation-aware 104 (39.10%) 150 (56.39%) 2283.79 - -SR EORG 100 (37.59%) 178 (66.92%) 2352.07 33 (12.41%) 8.09 Qwen3.8-flash Baseline 118 (44.36%) 119 (44.74%) 1890.77 - -Relation-aware 100 (37.59%) 100 (37.59%) 1076.45 - -SR EORG 123 (46.24%) 125 (46.99%) 1146.41 48 (18.05%) 1.98 Vericoding 41 GPT-5.5 Baseline 40 (97.56%) 41 (100.00%) 855.98 - -Relation-aware 40 (97.56%) 41 (100.00%) 962.71 - -SR EORG 40 (97.56%) 40 (97.56%) 660.80 15 (36.59%) 5.27 Claude Haiku 4.5 Baseline 23 (56.10%) 26 (63.41%) 3559.73 - -Relation-aware 15 (36.59%) 20 (48.78%) 574.71 - -SR EORG 24 (58.54%) 27 (65.85%) 2991.88 8 (19.51%) 3.00 Qwen3.8-flash Baseline 31 (75.61%) 32 (78.05%) 1597.27 - -Relation-aware 24 (58.54%) 24 (58.54%) 1665.10 - -SR EORG 32 (78.05%) 33 (80.49%) 1277.39 10 (24.39%) 3.00 
+
+TABLE IV: Performance of SR EORG in improving downstream code generation agents. No. 168                       
+
+> No. 866
+> No. 314 No. 59
+> No. 74
+> <false, true >
+> <true, false >
+> <a.size>0, ret=a.max() >
+> <a.size>0,
+> a.contains(ret) >
+> <a.size>0, ret=a.min()>
+> ret=a.min()||ret=a[0] >
+> <a.size>0,
+> <a.size=10 &&
+> all elements in [1,100],
+> a.contains(ret) )>
+
+Fig. 5: The lattice built from specifications in Fig. 4. with a stronger precondition on the array elements. Except for the top and bottom nodes, every node can directly reuse the implementation from the downward nodes. For example, the code for spec No.314 can be borrowed to implement spec No.74, since ret = a.min () ⇒ a.contains (ret ). In this case, with the implementation of No.314 and No.59, SR EORG can get the implementation of all other nodes in the lattice for free. The reuse relation captures functional correctness with respect to the stated specifications, but it does not account for properties that the specifications omit, such as efficiency. Reusing an implementation that satisfies a stronger functional specification is sound with respect to the weaker specification, but it need not preserve desirable unstated qualities. When efficiency is part of the requirement, it should be represented in the specification. Adding that requirement changes the specification and may invalidate the previously inferred refinement relation; reuse is then permitted only if the new relation is established. 
+
+Consistency Diagnosis. In our benchmarks, intended behavior is primarily described in natural language rather than en-coded as a formal reference order. We therefore conducted an exploratory screening of 321 recovered specification orders, randomly sampled from the 961 output specification orders. For each order, GPT-5.5 was provided with the specification orders, the available task description, and, for specification-generation tasks, the corresponding code. It flagged 148 orders as potentially inconsistent. We manually reviewed all 148 flagged orders against the available descriptions and code. Of these, nine appeared to place a node too high in the order, six too low, and 73 involved mixed issues or specification content that could not be explained by a single positional adjustment. The remaining 60 orders appeared consistent with the available descriptions and code. In our diagrams, higher nodes repre-sent weaker specifications and lower nodes represent stronger specifications. These results describe candidates and patterns identified through exploratory screening; they do not measure automatic defect-detection precision or recall, since we did not manually assess the unflagged orders or establish a formal reference order. We illustrate the following two examples:                                                                                
+
+> 1/---spec_post_255 ---/
+> 2spec fn list_positive(list:&Vec<i32>,result: bool )-> bool {
+> 3result == true ==> forall |i: int |0<= i < list@. len() ==> list@[i] >0&&
+> 4result == false ==> exists |i: int |0<= i < list@. len() && list@[i] <= 0
+> 5}
+> 6/---spec_post_258 ---/
+> 7spec fn list_sorted(vec:&Vec<i32>,result: bool )-> bool {
+> 8result ==> forall |i: int |0<= i<vec@.len() -1==> #[trigger] vec@[i] <= vec@[i +1] && 9!result ==> exists |i: int |0<= i<vec@.len() -1&& #[trigger] vec@[i] >vec@[i +1]
+> 10 }
+
+At first glance, spec_post_255 appears to specify that 
+
+result is true exactly when all elements in the vector are positive. Similarly, spec_post_258 appears to specify that 
+
+result is true exactly when the vector is sorted in non-decreasing order. Under this intended interpretation, the refine-ment relation should not hold. However, SR EORG identifies the refinement relationship. The reason is that both generated postconditions are parsed as tautologies. Because the body of a quantifier extends to the end of the expression and && binds tighter than ==> , the expression is parsed more like:                           
+
+> 1(result == true )==> forall |i: int |
+> 20<= i<list@.len() ==> (
+> 3(list@[i] >0&& result == false )==> exists |i:
+> int |...
+> 4)
+
+This formula is always true. If result is false, the outer implication is vacuous. If result is true, then the inner conjunct result == false is false, making the in-ner implication vacuously true. Therefore, spec_post_255 
+
+holds for every input. This case study shows that syntactic ambiguity in generated specifications can make semantically unrelated specifications appear related. The problem is not caused by Verus, but by malformed generated specifications whose intended conjunction structure is lost during parsing. VII. D ISCUSSION AND LIMITATIONS 
+
+Transportability. The core idea of SR EORG is not tied to any particular programming language, verifier, or target toolchain. The central abstraction of SR EORG is to organize specifications according to refinement-aware relations, such as implication, strengthening, and weakening. These relations can be instantiated in different formal environments. 
+
+Limitations. SR EORG builds on the trust of the underlying SMT solver. When the solver fails to discharge a valid implication, SR EORG reports a spurious bug rather than a real defect. Fig. 6 illustrates one such case from our dataset. The three postconditions are logically equivalent, yet Verus rejects the verification of spec post 682 ⇒ spec post 153 because the quantifier trigger array@[i-1] contains arithmetic that the solver cannot e-match against the available ground terms. The resulting failure is a solver artifact, not evidence of a flaw in the specification. Because such false positives are possible, we present bug finding as a theoretical capability of SR EORG and leave it out of our large-scale evaluation. Besides, system-level specifications are an ideal source for evaluating SR EORG with stronger underlying relations, but no dataset is immediately available. Existing datasets, such as VeruSAGE [20] and VeruSyn-sys [18], are designed for specification generation. Reusing them requires extra static code analysis to extract formatted system-level specifications. We defer them to future work. VIII. R ELATED WORK 
+
+Formal Specification Generation. A line of work studies natural-language-to-specification translation [21]. For exam-                                                                        
+
+> 1spec fn spec_post_109 (array: Vec<i32>, sorted: bool ) ->
+> bool {
+> 2sorted == (forall |i: int |1<= i<array@.len() ==> #[trigger]array@[i-1] <= array@[i]) }
+> 3spec fn spec_post_153 (a: Vec<i32>, sorted: bool ) ->
+> bool {
+> 4sorted == (forall |i: int |0<= i&& i<a@.len() -1==> #[trigger] a@[i] <= a@[i +1]) }
+> 5spec fn spec_post_682 (array: Vec<i32>, sorted: bool ) ->
+> bool {
+> 6sorted == (forall |i: int |1<= i<array@.len() ==> #[trigger]array@[i] >= array@[i-1]) }
+
+Fig. 6: An example of SMT-related false positive in SR EORG .Verification of spec post 682 ⇒ spec post 153 fails. ple, NL 2POSTCOND investigates whether LLMs can translate informal natural-language intent into executable postcondi-tions and evaluates the generated specifications by correct-ness and bug-discriminating power [22]. Subsequent work extends this direction from postconditions to full functional contracts, showing that missing input assumptions can lead to false alarms during verification [23]. Other studies tar-get verification languages and modeling formalisms such as Dafny [9] and TLA+ [24], showing that LLMs can sometimes produce syntactically valid specifications but still struggle to generate semantically correct specifications without expert oversight [25]–[28]. A UTO SPEC synthesizes specifications for automated program verification by combining LLM generation with static analysis, program decomposition, and verifier-based validation [29]. S PEC GEN uses LLMs to synthesize formal program specifications from source programs and combines LLM generation with mutation-based repair and verifier feed-back [11]. These approaches are complementary to ours: they focus on producing specifications from a particular program source, whereas our method treats the initial specification as an input artifact and then incrementally improves its quality. 
+
+Program Verification Benchmarks. The need for specifi-cation reorganization is also visible in recent verified-code-generation benchmarks. VERINA introduces a benchmark for verifiable code generation that supports a modular evaluation of code generation, specification generation, proof generation, and their compositions [12]. CLEVER evaluates end-to-end verified code generation in Lean, where each problem requires generating a formal specification that matches a held-out ground-truth specification and generating an implementation that provably satisfies it [30]. SAFE targets automated proof generation for Rust code in Verus and uses a self-evolving cycle of data synthesis, fine-tuning, verifier feedback, and self-debugging [17]. VeruSyn scales this direction by synthesizing a large corpus of Verus programs, each paired with a formal specification and proof, to reduce the cost of proof synthesis on Rust systems [18]. Our work is complementary: we focus on reorganizing, refining, and strengthening the specification before it is used as a verification target. 
+
+Formal Concept Analysis. Formal Concept Analysis (FCA) provides a mathematical framework for organizing objects and their shared attributes into concept hierarchies [31]. Wille’s work establishes FCA as a mathematical theory of concepts and concept hierarchies [32], [33], while conceptual exploration further studies how concept lattices and attribute implications can be incrementally constructed and refined through interaction with domain knowledge [34]. FCA has also been applied to software engineering. Tilley et al. survey FCA support for software engineering activities, including software maintenance, object-oriented class identification, and agile methods [31]. Our work applies to formal specifications and is further extended with a refinement relationship. IX. C ONCLUSION 
+
+This paper presented SR EORG , a refinement-aware frame-work for reorganizing LLM-generated Hoare-style specifi-cations. By constructing refinement orders, SR EORG can identify semantically redundant specifications, expose oppor-tunities for code reuse, and surface suspicious structures. It provides a principled middle layer between LLM-generated specifications and downstream tasks, helping turn a flat and noisy specification pool into an auditable structure for trust-worthy development. REFERENCES [1] J. Tholander and M. Jonsson, “Vibe coding entanglements –repositioning boundaries of intention, authorship, and responsibility in programming with generative ai,” in Proceedings of the 2026 CHI Conference on Human Factors in Computing Systems , ser. CHI ’26. New York, NY, USA: Association for Computing Machinery, 2026. [Online]. Available: https://doi.org/10.1145/3772318.3791847 [2] A. Sarkar and I. Drosos, “Vibe coding: programming through conversation with artificial intelligence,” 2025. [Online]. Available: https://arxiv.org/abs/2506.23253 [3] R. Sapkota, K. I. Roumeliotis, and M. Karkee, “Vibe coding vs. agentic coding: Fundamentals and practical implications of agentic ai,” 2025. [Online]. Available: https://arxiv.org/abs/2505.19443 [4] F. Tambon, A. Moradi-Dakhel, A. Nikanjam, F. Khomh, M. C. Des-marais, and G. Antoniol, “Bugs in large language models generated code: An empirical study,” Empirical Software Engineering , vol. 30, no. 3, p. 65, 2025. [5] S. Zhao, D. Wang, K. Zhang, J. Luo, Z. Li, and L. Li, “Is vibe coding safe? benchmarking vulnerability of agent-generated code in real-world tasks,” 2026. [Online]. Available: https://arxiv.org/abs/2512.03262 [6] M. Fowler, “Understanding spec-driven-development: Kiro, spec-kit, and tessl,” 2025. [Online]. Available: https://martinfowler.com/articles/ exploring-gen-ai/sdd-3-tools.html [7] GitHub, “Spec kit: Toolkit to help you get started with spec-driven development,” 2025. [Online]. Available: https://github.com/github/ spec-kit [8] A. Lattuada, T. Hance, J. Bosamiya, M. Brun, C. Cho, H. LeBlanc, P. Srinivasan, R. Achermann, T. Chajed, C. Hawblitzel, J. Howell, J. R. Lorch, O. Padon, and B. Parno, “Verus: A practical foundation for systems verification,” in Proceedings of the ACM SIGOPS 30th Symposium on Operating Systems Principles , ser. SOSP ’24. New York, NY, USA: Association for Computing Machinery, 2024, p. 438–454. [Online]. Available: https://doi.org/10.1145/3694715.3695952 [9] K. R. M. Leino, “Dafny: An automatic program verifier for functional correctness,” in International conference on logic for programming artificial intelligence and reasoning . Springer, 2010, pp. 348–370. [10] D. Xie, B. Yoo, N. Jiang, M. Kim, L. Tan, X. Zhang, and J. S. Lee, “How effective are large language models in generating software specifications?” in 2025 IEEE International Conference on Software Analysis, Evolution and Reengineering (SANER) . IEEE, 2025, pp. 1– 12. [11] L. Ma, S. Liu, Y. Li, X. Xie, and L. Bu, “Specgen: Automated generation of formal program specifications via large language models,” in Proceedings of the IEEE/ACM International Conference on Software Engineering , 2025. [Online]. Available: https://doi.org/10. 1109/ICSE55347.2025.00129 [12] Z. Ye, Z. Yan, J. He, T. Kasriel, K. Yang, and D. Song, “VERINA: Benchmarking verifiable code generation,” in The Fourteenth International Conference on Learning Representations , 2026. [Online]. Available: https://openreview.net/forum?id=0A4Uf88pog [13] M. Fitting, First-Order Logic and Automated Theorem Proving , ser. Texts and Monographs in Computer Science. Springer, 1990. [Online]. Available: https://doi.org/10.1007/978-1-4684-0357-2 [14] A. NANEVSKI, G. MORRISETT, and L. BIRKEDAL, “Hoare type the-ory, polymorphism and separation,” Journal of Functional Programming ,vol. 18, no. 5–6, p. 865–911, 2008. [15] C. A. R. Hoare, “An axiomatic basis for computer programming,” 
+
+Commun. ACM , vol. 12, no. 10, p. 576–580, Oct. 1969. [Online]. Available: https://doi.org/10.1145/363235.363259 [16] L. Babai, “Graph isomorphism in quasipolynomial time,” CoRR , vol. abs/1512.03547, 2015. [Online]. Available: https://doi.org/10.48550/ arXiv.1512.03547 [17] T. Chen, S. Lu, S. Lu, Y. Gong, C. Yang, X. Li, M. R. H. Misu, H. Yu, N. Duan, P. Cheng, F. Yang, S. K. Lahiri, T. Xie, and L. Zhou, “Automated proof generation for rust code via self-evolution,” in 
+
+The Thirteenth International Conference on Learning Representations, ICLR 2025, Singapore, April 24-28, 2025 . OpenReview.net, 2025. [Online]. Available: https://openreview.net/forum?id=2NqssmiXLu [18] N. Di, T. Chen, S. Lu, S. Lu, Y. Gong, P. Cheng, J. R. Lorch, Y. Yao, and X. Ma, “Reducing the costs of proof synthesis on rust systems by scaling up a seed training set,” CoRR , vol. abs/2602.04910, 2026. [Online]. Available: https://doi.org/10.48550/arXiv.2602.04910 [19] I. E. Chiosa, S. Bursuc, T. Ehrenborg, S. Lin, L. Astefanoaei, J. Kukovec, A. Singh, O. Butterley, A. Bizid, Q. Dougherty, M. Zhao, M. Tan, and M. Tegmark, “A benchmark for vericoding: Formally verified program synthesis,” Trans. Mach. Learn. Res. , vol. 2026, 2026. [Online]. Available: https://openreview.net/forum?id=Zgh5kpGAm8 [20] C. Yang, N. Neamtu, C. Hawblitzel, J. R. Lorch, and S. Lu, “Verusage: A study of agent-based verification for rust systems,” CoRR , vol. abs/2512.18436, 2025. [Online]. Available: https://doi.org/10.48550/ arXiv.2512.18436 [21] A. Beg, D. O’Donoghue, and R. Monahan, “A short survey on formalising software requirements using large language models,” 2025. [Online]. Available: https://arxiv.org/abs/2506.11874 [22] M. Endres, S. Fakhoury, S. Chakraborty, and S. K. Lahiri, “Can large language models transform natural language intent into formal method postconditions?” Proceedings of the ACM on Software Engineering ,vol. 1, no. FSE, pp. 1889–1912, 2024. [23] C. Richter and H. Wehrheim, “Beyond postconditions: Can large language models infer formal contracts for automatic software verification?” 2025. [Online]. Available: https://arxiv.org/abs/2510. 12702 [24] L. Lamport, “Specifying concurrent systems with tla+,” Calculational System Design , pp. 183–247, 1999. [25] M. R. H. Misu, C. V. Lopes, I. Ma, and J. Noble, “Towards ai-assisted synthesis of verified dafny methods,” Proceedings of the ACM on Software Engineering , vol. 1, no. FSE, pp. 812–835, 2024. [26] E. Spencer, A. Bisharat, B. Ortiz, K. Bhadauria, T. Wang, G. K. Thiruvathukal, K. Laufer, and M. Abuhamad, “Tla-prover: Verifiable tla+ specification synthesis via preference-optimized low-rank adaptation,” 
+
+arXiv preprint arXiv:2606.06133 , 2026. [27] A. Bisharat, B. Ortiz, E. Spencer, K. Bhadauria, T. Wang, G. K. Thiru-vathukal, K. Laufer, and M. Abuhamad, “Can llms write correct tla+ specifications? evaluating natural-language-to-tla+ generation,” arXiv preprint arXiv:2606.05792 , 2026. [28] X. Zuo, Y. Zhang, H. Wang, Y. Cai, Z. Hou, J. Sun, and J. S. Dong, “Pat-agent: Autoformalization for model checking,” in 2025 40th IEEE/ACM International Conference on Automated Software Engineering (ASE) ,2025, pp. 2122–2133. [29] C. Wen, J. Cao, J. Su, Z. Xu, S. Qin, M. He, H. Li, S.-C. Cheung, and C. Tian, “Enchanting program specification synthesis by large language models using static analysis and program verification,” in International Conference on Computer Aided Verification . Springer, 2024, pp. 302– 328. [30] A. Thakur, J. Lee, G. Tsoukalas, M. Sistla, M. Zhao, S. Zetzsche, G. Durrett, Y. Yue, and S. Chaudhuri, “Clever: A curated benchmark for formally verified code generation,” Advances in Neural Information Processing Systems , vol. 38, 2026. [31] T. Tilley, R. Cole, P. Becker, and P. Eklund, A Survey of Formal Concept Analysis Support for Software Engineering Activities . Berlin, Heidelberg: Springer Berlin Heidelberg, 2005, pp. 250–271. [Online]. Available: https://doi.org/10.1007/11528784 13 [32] R. Wille, “Formal concept analysis as mathematical theory of concepts and concept hierarchies,” in Formal concept analysis: Foundations and applications . Springer, 2005, pp. 1–33. [33] ——, “Restructuring lattice theory: an approach based on hierarchies of concepts,” in International conference on formal concept analysis .Springer, 2009, pp. 314–339. [34] B. Ganter, S. Obiedkov, S. Rudolph, and G. Stumme, Conceptual exploration . Springer, 2016.

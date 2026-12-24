@@ -1,0 +1,329 @@
+Title: CFR-bench: A benchmark for evaluating large language models on complex code reasoning
+
+URL Source: https://arxiv.org/pdf/2612.36165v1
+
+Published Time: Wed, 23 Dec 2026 02:01:46 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+# CFR-bench: A benchmark for evaluating large language models on complex code reasoning 
+
+Ye Cao Jiabao Zeng Yujie Zheng Jie Yang Min Zhou 
+
+School of Software, Tsinghua University Beijing 100084, China 
+
+## Abstract 
+
+Reasoning about code is an important capability of large language models (LLMs). Many existing benchmarks focus on individual functions, testing how well models predict inputs and outputs or whether the code they generate is func-tionally correct. These tasks offer limited coverage of the longer reasoning chains that arise when execution spans multiple function calls. We introduce CFR-bench, a benchmark for complex code reasoning that asks LLMs to predict the value of a variable at a specified point in a program. This task assesses how well mod-els track changes in program state across function calls. We generate candidate problems from manually curated code examples and obtain reference answers by executing the programs. We use function call traces and the responses of refer-ence models to adjust the difficulty distribution during generation. To balance evaluation cost with the ability to distinguish among models, we select 500 prob-lems from more than 6,000 candidates. Accuracy on CFR-bench ranges from 1.6% to 98.98% across 42 LLMs. Several models that predict function outputs accurately on CRUXEval-O achieve substantially lower accuracy on CFR-bench. These findings suggest that relying on output prediction alone may overestimate some models’ ability to reason about complex code. CFR-bench complements existing evaluations by directly assessing how models track program state across function calls. 
+
+Keywords: large language model; complex code reasoning; intermediate variable prediction; cross-function state tracking; benchmark construction 
+
+## Introduction 
+
+As large language models (LLMs) become more widely used for code generation [1, 2], program modification and testing [3], an important question is how well they understand the execution of a program. Code generation benchmarks typically use test cases to check the functional correctness of generated code [4]. HumanEval [5], for example, asks a model to complete a function given its signature and specification, whereas SWE-bench [6] asks it to produce a patch for an issue reported in a software repository. Performance on these tasks depends in part on test coverage [7]. Even when a solution passes every test, the result tells us little about whether the model can trace its execution on a given input. Execution reasoning tasks address this question by providing a program and partial information about a run and asking the model to infer an input, an output or an intermediate state [8, 9]. In practice, several functions often contribute to a single computation. A caller updates a variable using a return value, and the updated value may in turn serve as an argument to another function or determine which branch executes next. Reasoning about such a program requires both understanding individual functions and tracking values across calls. The final output need not reveal these changes. 
+
+> Preprint. arXiv:2612.36165v1 [cs.AI] 22 Dec 2026
+
+Consider a program that adds the values returned by several calls and reports whether the total exceeds a threshold. Since different totals can yield the same decision, a model can predict the output correctly even if it miscalculates the total. CoRE [10] observed a similar pattern across functionally equivalent implementations: models sometimes predicted the correct output but failed to recover intermediate values. CRUXEval-O [11] and the execution task in LiveCodeBench [12] focus on function outputs. REval [9] also tests the value and type of a variable after a specified statement, while SX-Bench [13] asks for the number of elementary operations performed by a program composed of several func-tions. Less attention has been paid to how values propagate and change over repeated calls. Building a benchmark for this setting requires a reliable way to obtain the value at a specified program point and a way to account for differences in the difficulty of tracing calls. For example, a model can rea-son separately about three calls with independent inputs. If each call takes the previous return value as its input, the model must instead follow the sequence of dependencies. The two computations involve the same number of calls but require different reasoning. We introduce CFR-bench, a benchmark for evaluating complex code reasoning in LLMs. Its primary task is intermediate variable prediction: given a program and its input, the model predicts the value of a target variable immediately after a specified statement executes. We make three contributions: 1. We develop an execution-based data synthesis method. Manually curated examples guide a model in generating programs with function calls and corresponding queries. Instrumen-tation records the target value after the specified statement, yielding a verifiable reference answer. 2. We use call traces and the responses of reference models to characterize intrinsic and ex-ternal difficulty, respectively. We adjust generation quotas according to the gaps between observed and target proportions. To balance evaluation cost against the ability to distin-guish models, we select 500 items from more than 6,000 candidates. 3. We evaluate 42 LLMs on CFR-bench and compare intermediate variable prediction with function output prediction on CRUXEval-O. Some models lose their advantage when the prediction target changes. Even within a family of code models, larger models can show much smaller gains on intermediate variables than on function outputs. 
+
+## 1 Related work 
+
+1.1 Evaluating code generation and execution reasoning 
+
+As code generation tasks have expanded from single functions to classes and repositories, models have had to handle increasingly complex dependencies. HumanEval [5] asks models to complete individual functions, ClassEval [14] extends generation to entire classes, and DevEval [15] tests whether models can generate code using repository context. In software testing, Wang et al. [16] assess generated tests by whether they reproduce a reported failure. To reduce the cost of running test suites, Yang et al. [17] propose CodeScore-R, which uses contrastive learning to assess functional correctness without executing tests. Execution reasoning focuses on the behavior of existing code. CRUXEval [11] defines two com-plementary tasks: CRUXEval-I asks for an input that produces a given output, and CRUXEval-O asks for the return value on a given input. LiveCodeBench [12] includes output prediction alongside code generation, and CRUXEval-X [18] extends input and output prediction to 19 programming languages. An execution path can also constrain the input. COIN [19], for example, asks for inputs that cause execution to reach a specified location. Several benchmarks extend prediction beyond function outputs to intermediate states. REval [9] asks whether a statement executes, what value and type a variable takes, and which statement exe-cutes next. It also examines consistency across predictions. CoRE [10] compares intermediate state predictions across functionally equivalent implementations. Liu et al. [20] distinguish the accuracy of a predicted value from the consistency of successive states. A model that predicts an incorrect value at one step may nevertheless apply the correct update rule at subsequent steps. Understanding software also involves knowledge of its development and structure. Ou et al. [21] construct LKQABench from developer questions and answers to assess knowledge of Linux kernel 2development. RMancer [22] uses call graphs to organize the context for generating project documen-tation. A call graph identifies which functions call one another, but predicting a concrete execution also requires following the effects of those calls on program state. STEPWISE-CODEX-Bench (SX-Bench) [13] composes functions into programs and asks models to count the elementary operations performed during execution. Table 1 compares the information given, prediction targets and scoring criteria of representative tasks. Table 1: Inputs, prediction targets, and scoring criteria of representative code evaluation tasks.               
+
+> Task Given information Prediction target Criterion for a correct answer
+> HumanEval [5] Function signature and specification Implementation All tests for the problem pass. CRUXEval-O [11] Function and input Return value The prediction matches the actual return value. LiveCodeBench (execution) [12] Function and input Output of the call The prediction matches the observed output. REval (state) [9] Program, input, statement and variable Value and type after the statement Both match the execution record. SX-Bench (steps) [13] Multi-function program and test inputs Operation count for each input Counts are correct for every input in the item.
+> CFR-bench (ours) Program with calls, input, statement and variable Variable value after the statement The extracted value matches the instrumented run.
+
+The closest task to CFR-bench is state prediction in REval. Both ask for the value of a variable after a specified statement. REval also checks its type, whereas CFR-bench focuses on the propagation of return values and the updates they induce, scoring one numeric prediction per item. In contrast to SX-Bench, we ask how operations affect the target variable rather than how many operations occur. We use CRUXEval-O for our empirical comparison because both tasks provide code and input and score predictions against execution, allowing us to compare function outputs with intermediate variables. 
+
+1.2 Constructing examples and characterizing difficulty 
+
+Execution tasks can reuse existing programs and test inputs or synthesize programs with particular structures. REval [9] reuses reference implementations and tests from HumanEval [5] and ClassE-val [14] to obtain labels for multiple tasks from one run. Liu et al. [8] use program mutation to diversify Python examples. SX-Bench [13] combines functions through sequences, branches and loops and counts elementary operations during execution. Input–output relationships also support the construction of reasoning data: CodeI/O [23] converts existing code into input or output predic-tion examples with natural language explanations. Both program structure and the path taken on a particular input influence difficulty. SX-Bench varies function composition and execution length to construct subsets of different difficulty. CodeGlance [24] relates performance to features such as trace length, external API calls and un-familiar functions. RE2-Bench [25] draws programs from existing benchmarks and open-source Python repositories and uses nine complexity measures to divide them into high- and low-complexity groups. For intermediate variable prediction, difficulty also depends on the query. Changing the tar-get variable or the query location can change the information needed to answer without altering the execution trace. Model responses provide another basis for selecting examples. Given item-level responses from previously evaluated models, tinyBenchmarks [26] selects a small subset of an existing benchmark to estimate the full score of a new model. We instead use reference model responses during generation. Together with function call traces, these responses characterize both the difficulty of the query for the reference models and the structure of the execution, guiding which kinds of items to generate next. 32 Data synthesis for CFR-bench 
+
+To obtain verifiable answers and cover a range of call structures and reasoning difficulties, we com-bine execution-based verification with control over the difficulty distribution. As Figure 1 shows, manually curated seeds guide the generation of candidate programs and queries. We then instrument each program and execute it on the given input to record the target value. Finally, we label difficulty using the function call trace and the responses of reference models, and adjust the next batch of requests according to gaps between the observed and target distributions. 01 Generate candidates 
+
+> Generation prompt
+> Seeds and query format Call and determinism constraints Target difficulty and quota
+> Generate and screen programs
+> Candidate task
+> Code, input, statement, variable
+
+02 Verify by execution 
+
+> Instrumentation and execution
+> Identify the statement and variable Insert a probe after the statement Run the input in a sandbox
+> Extract value and call counts
+> Verified item
+> Reference value and call trace
+
+03 Assign difficulty 
+
+> Intrinsic difficulty (IDI)
+> Distinct functions and call counts
+> External difficulty (EDI)
+> Errors by five reference models
+> Group by both difficulty labels
+> Candidate pool
+> Over 6,000 candidate items
+> Allocate the next batch by gaps between observed and target shares
+
+Figure 1: Data synthesis pipeline for CFR-bench. 
+
+2.1 Generating candidate programs from seed examples 
+
+We manually selected and prepared 50 seed examples to capture data dependencies between func-tions (Figure 2). Some snippets came from utility, algorithm and data-processing modules in open-source Python repositories on GitHub. We checked whether one user-defined function called another on the given input and whether the result affected a variable in the caller. We excluded snippets that merely defined independent functions or called only built-ins such as len and sum . To make each program self-contained, we preserved the call relationships, combined the required helpers and con-stants in one file, removed unused imports and added an entry point and concrete inputs. Where a snippet depended on files, randomness or the system clock, we embedded the data or substituted fixed inputs. Drawing on the dependency analysis used in program slicing [27], we followed the execution path for the given input and selected a variable affected by a call and a point at which to query it. For example, in a loop that repeatedly calls a helper and accumulates the return values, the loop index reflects only the number of iterations, whereas the accumulator depends on each return value. We therefore query the accumulator after the update. Each seed has a unique identifier, code with input, a query and an answer obtained by execution. We store the two difficulty labels defined in Section 2.3 as metadata and count the seeds in each difficulty combination to determine the first generation quotas. Self-Instruct [28] expands instruction datasets from manually written examples, Magicoder [29] uses open-source snippets to generate programming exercises, and Zhao et al. [30] generate test programs for new Java features. Since the choice of demonstrations affects performance on code tasks [31], we select three seeds close to the requested difficulty combination and place them at the end of the prompt to illustrate both program structure and question format. The prompt also specifies constraints on call depth, nested branches and return types. The model generates a new program and query, and candidates that pass static screening proceed to execution. 4Candidate Python snippets 
+
+> Some from GitHub repositories
+
+Manual screening  
+
+> User-defined calls in a self-contained program Fail
+
+Discard 
+
+> Pass
+
+01 Build a standalone program 
+
+> Add helpers, an entry point and inputs
+
+02 Select the query site 
+
+> Choose a statement and a call-dependent value
+
+03 Record the five fields 
+
+> ID, code, query, answer and metadata
+
+Check query against execution 
+
+> Revise
+> Pass
+
+50 curated seed examples Figure 2: Construction of the seed examples for CFR-bench. 
+
+2.2 Extracting reference answers by execution 
+
+A variable may change several times during a run, so its value at a specified point cannot always be inferred from the final output. We locate the target statement in the abstract syntax tree, insert a recording operation immediately after it and execute the instrumented program in a sandbox on the given input. If execution fails, we return the program and traceback to the generator for up to three repair attempts. We discard candidates that still fail. For successful runs, the recorded value serves as the reference answer. The model receives only the uninstrumented program and the query. Model input: program and arguments Model input: query  
+
+> What is the value of
+> result after line 10 runs?
+> Return only the value.
+> Reference answer (hidden)
+
+[250, 10, 90]          
+
+> Recorded after the assignment
+> 1def transform(seed):
+> 2return ((seed << 3) & 0xFF) ^ 0xAA
+> 34def batch(seeds):
+> 5out = []
+> 6for s in seeds:
+> 7out.append(transform(s))
+> 8return out
+> 910 result = batch([10, 20, 30])
+> 11 print(len(result))
+
+Figure 3: Model input and execution-derived answer in an illustrative example. In Figure 3, batch calls transform on three inputs in succession. After the assignment result = batch([10, 20, 30]) , the recorded value of result is [250, 10, 90] , but the program prints only the list length, 3. Predicting the length requires counting the elements. Predicting the list requires computing all three return values. Even for the same program and input, the query location and prediction target determine what the model must track. 52.3 Difficulty labeling and targeted generation 
+
+The two questions in Figure 3 share a call trace, so call counts alone cannot distinguish their reason-ing requirements. Conversely, model responses alone tell us little about differences in call structure. We therefore characterize intrinsic and external difficulty separately and use their joint distribution to guide candidate generation. 
+
+1. Intrinsic difficulty. Different inputs can take the same program down different branches, chang-ing both the functions invoked and their call counts. We define the intrinsic difficulty index (IDI) from the call trace on the given input. For item s, let Fs be the set of distinct user-defined functions invoked during execution and let cs(f ) be the number of calls to f . The raw score is 
+
+Iraw (s) = |Fs| +∑︂  
+
+> f∈Fs
+
+log 2 cs(f ). (1) The first term counts distinct functions and the second captures repeated calls. The logarithm reduces the incremental contribution of each additional call to the same function. In Figure 3, batch runs once and transform three times. The calls to append , len and print do not count because these functions are not defined by the program. The raw score is therefore 2 + log 2 1 + log 2 3 ≈ 3.585 .We map the raw scores to five ordered levels. The index describes the entire run and can include calls that do not affect the queried value. 
+
+2. External difficulty. We use Qwen3-235B, Qwen3-Coder-480B-A35B, GLM-4.6, DeepSeek-V3.2 and DeepSeek-V3.1 as reference models. Each answers independently using the same zero-shot prompt. We define the external difficulty index (EDI) as the number of reference models that fail to predict the target value. For reference answer a(s) and prediction ˆak(s) from model k,
+
+EDI( s) = 
+
+> 5
+
+∑︂ 
+
+> k=1
+
+1[ˆ ak(s)̸ = a(s)] . (2) An EDI of zero means all five models answered correctly, while five means none did. Unlike the IDI, which depends on the execution trace, the EDI reflects how difficult the query is for particular models under a given prompt. Changing either can change the EDI of the same item. 
+
+3. Target difficulty distributions. The target distribution for intrinsic difficulty balances diversity in call structure against construction cost. We retain examples with many distinct or repeated calls but assign progressively smaller target shares to higher IDI levels to control the cost of generation and verification. For external difficulty, items that all five reference models answer correctly or incorrectly tell us little about differences among them. We use a trapezoidal target distribution that gives the largest shares to items missed by two or three models while retaining some easier and harder items. Figure 4 illustrates the two marginal distributions. 1 2 3 4 5IDI level 010 20 30 Target share (%)       
+
+> (a) Intrinsic difficulty (IDI)
+> 30% 25% 20% 15% 10% 012345Number of incorrect responses (EDI) 010 20 30
+> (b) External difficulty (EDI)
+> 10% 15% 25% 25% 15% 10%
+> Illustrative targets, not observed proportions in the final benchmark.
+
+Figure 4: Illustrative target marginal distributions for IDI and EDI. 64. Targeted generation based on distribution gaps. Crossing five IDI levels with six EDI values yields 30 combinations. We represent the target joint distribution by a 5 × 6 matrix Q, where 
+
+Qij is the desired proportion of items with IDI i and EDI j in the candidate pool and ∑︁ i,j Qij = 1 .Before round t, we compute the observed share P (t) 
+
+> ij
+
+and the positive gap gij = max {0, Q ij −P (t) 
+
+> ij
+
+}.Combinations at or above target receive no quota for that round. For a planned batch of B candidates and ∑︁ u,v guv > 0, the base quota for combination (i, j ) is 
+
+Bij =⌊︄ B gij ∑︁  
+
+> u,v
+
+guv ⌋︄ . (3) In Figure 5, combination (2 , 3) accounts for 3% of the pool against a target of 6%, a gap of three percentage points. The gap for (3 , 2) is one point. If all other combinations have reached their targets, we allocate the eight requests in the next batch in a 3:1 ratio, giving six to (2 , 3) and two to 
+
+(3 , 2) .(a) Current and target shares Current Target       
+
+> (IDI, EDI) 0% 1% 2% 3% 4% 5% 6%
+
+(2, 3) 3 percentage points 
+
+(3, 2) 1 percentage point 
+
+> Allocate in a 3:1 ratio
+
+(b) Next batch 8 slots in total 
+
+> 6 slots
+> Stratum (2, 3)
+> 2 slots
+> Stratum (3, 2)
+
+Figure 5: Illustrative allocation of a generation batch based on positive distribution gaps. Quotas guide seed selection and prompt construction. A candidate’s actual difficulty combination depends on its execution record and the reference models’ answers and may differ from the requested combination. After each round, we update the observed joint distribution using the measured labels and recompute the gaps. We monitor the Kullback–Leibler divergence [32] DKL (Q∥P (t)) between the target and observed distributions. Generation stops when the divergence falls below a preset threshold or the pool reaches its size limit. 
+
+## 3 The CFR-bench dataset 
+
+CFR-bench comprises 500 Python execution reasoning problems selected from more than 6,000 candidates generated by the method in Section 2. Each item asks for a numeric value at a specified point in a program with a given input. Items differ in the scope of the target variable, how it is updated and which calls contribute to its value. We describe these differences in terms of the queries and the structure of the programs. 
+
+3.1 Item format and prediction targets 
+
+Each item contains program code, a query and a reference answer. The code specifies the functions, entry point and input. The query names the target variable, and an incomplete assertion marks where to supply the answer. Figure 6 shows a sensor-processing example, id-00231 . The model must predict result after the assignment on line 16 by filling in the number in assert(result == ??) . The reference answer and metadata shown in the figure are not part of the model input. 7Field Example value 
+
+id id-00231  
+
+> description What is the value of variable 'result' after executing the statement 'result = transform_data(values)'?
+
+code              
+
+> Original lines
+> 1from itertools import accumulate
+> 4def preprocess_signal(readings):
+> 5bias_correction = lambda x: x - 0.1
+> 6corrected = [bias_correction(x) for x in readings]
+> 7return list(accumulate(corrected))
+> 10 def transform_data(signal):
+> 11 processed = preprocess_signal(signal)
+> 12 trend_factor = sum(1 for x in processed if x > 5)
+> 13 return int(sum(processed) * 0.1) + trend_factor
+> 15 values = [1.2, 1.1, 1.3, 1.5, 1.8, 2.0, 2.2, 2.4]
+> 16 result = transform_data(values)
+> 17 print(f"Result: {result}")
+> 18 assert(result == ??)
+
+answer 8
+
+metadata 
+
+> Excerpt
+> {"category": "Statement-Level", "language": "python"}
+
+Figure 6: Fields and values of an example CFR-bench item. Here transform_data calls preprocess_signal , which subtracts 0.1 from each of eight readings and computes the running totals in order. Four entries in the returned sequence exceed five, and all eight sum to 49. The caller multiplies the sum by 0.1, converts the product to an integer and adds the count, giving result a value of 8. Solving the problem requires following the transformation of the original readings in the callee and distinguishing the two ways the caller uses the same sequence. The assertion lies outside a function in 446 items (89.2%) and queries local state inside a function in 54 (10.8%). Every program includes a print statement for the corresponding variable or expression before the assertion. Only the numeric value is scored; the model need not reproduce the full printed text. In 497 items the assertion queries a variable directly, and in three it applies round to two decimal places. Each reference answer is a single number: 436 (87.2%) are integers and 64 (12.8%) are floating-point values. 
+
+3.2 Program size and structure 
+
+Table 2 groups programs by lines of code and number of function definitions. Program length ranges from 8 to 121 lines, with a median of 45. Of the 500 programs, 299 (59.8%) contain 21–60 lines. The number of function definitions ranges from 1 to 11, with a median of 3. In total, 367 programs (73.4%) define at least two functions, including 176 (35.2% of all programs) that define four or more. Table 2: Distribution of CFR-bench items by program length and number of function definitions. 
+
+Lines of code 1 definition 2–3 definitions 4 or more Total 
+
+8–20 53 14 1 68 21–40 50 79 19 148 41–60 28 64 59 151 61–121 2 34 97 133 
+
+Total 133 191 176 500      
+
+> Note. Line counts exclude blank lines, comment-only lines and the query assertion. We count def statements, including methods and nested functions but excluding lambda expressions.
+
+8The proportion of programs with at least two definitions rises from 22.1% (15/68) among programs of 8–20 lines to 98.5% (131/133) among those of 61–121 lines. Programs of similar length can nevertheless organize their computations differently. Among programs of 41–60 lines, 28 define a single function and 59 define at least four. For example, id-00353 and id-00321 both contain 46 lines and ask for the sensor diagnostic 
+
+final_diagnostic . In the former, a single function detects anomalous readings and computes the diagnostic from the longest run of anomalies and the changes between consecutive readings. The latter defines four functions. The main function computes each sensor’s mean reading and calls analyze_readings to select and sum the means above a threshold. The program also calls 
+
+compute_fft , but its return value does not enter the diagnostic. Line and function counts describe the size and organization of a program. Determining a particular value also requires identifying which returns on the executed path contribute to it. 
+
+## 4 Experiments and analysis 
+
+4.1 Research questions 
+
+We examine how benchmark size affects model comparisons, how performance varies across tasks and how individual models perform on CFR-bench. We address three research questions: 
+
+RQ1. How does benchmark size affect the stability of model comparisons? We use resam-pling to examine how differences in accuracy between two models vary with sample size and to inform the choice of benchmark size. 
+
+RQ2. How does the same model perform on function output prediction and intermediate variable prediction? We use CRUXEval-O to examine whether an advantage on output prediction carries over to intermediate variables and compare code models of different sizes within the same family. 
+
+RQ3. How does performance on CFR-bench vary across LLMs? We examine the overall distribution of scores, compare versions within model families and assess how models op-timized for code perform relative to general-purpose models. 
+
+4.2 Experimental setup 
+
+We evaluated 42 LLMs, including general-purpose models, base code models and instruction-tuned code models, on the same 500 items. Each item provides the program and a natural language query asking for the value of a variable after a specified statement. We extract the final numeric answer and compare it with the reference value obtained by execution. Intermediate reasoning steps receive no separate credit. Accuracy is the proportion of correct answers among responses from which a numeric answer can be extracted. Refusals and responses without an extractable number are excluded from the denominator. For the first 40 models evaluated in Table 3, we used chain-of-thought prompting [33–35], asking the models to reason step by step before giving a final answer. Since decoding parameters can affect performance on code tasks [36], we set the temperature to zero and usually limited the output to 100 tokens, allowing more for models whose internal reasoning consumed part of that budget. For GPT-6.2-sol and DeepSeek-V4.1-Flash, we used single-turn requests with tools disabled and no explicit output length limit. Reasoning effort was set to medium and high , respectively. The cross-benchmark comparison and the 42-model evaluation used different prompts. Figures 8 and 9 compare the same model across tasks, whereas Table 3 compares models on CFR-bench. A model’s horizontal coordinate in the figures may therefore differ from its accuracy in the table. For the two models labeled in bold in Figure 8, we computed the coordinates from the numbers of correct and scored responses. The remaining coordinates in Figure 8 and all values in Figure 9 are estimates read from the original scatter plots. 94.3 Benchmark size and the stability of model comparisons (RQ1) 
+
+On a small benchmark, changing just a few items can affect the relative performance of two models. We used the bootstrap [37] to compare Qwen3-32B with Qwen3-14B and Qwen3-14B with Qwen3-8B at sample sizes of 100, 500, 1,000, 1,500 and 2,000. For each draw, we computed both models’ accuracies on the same items and subtracted the smaller model’s accuracy from the larger model’s. In Figure 7, zero denotes a tie. A narrower distribution indicates that the comparison is less sensitive to the choice of items. 
+
+Figure 7: Distributions of pairwise accuracy differences at different sample sizes. For both pairs, the interquartile range narrowed substantially as the sample size increased from 100 to 500. For Qwen3-14B versus Qwen3-8B, the middle half of the differences ranged from approximately 4 to 11 percentage points at 100 items and from 7 to 10 points at 500. The scores of Qwen3-32B and Qwen3-14B were closer. At 100 items, the box for this pair straddled zero. At 500, the box lay above zero, but the lower whisker still extended below it. Comparisons between closely matched models thus remained more sensitive to the sample. Increasing the sample size further to 1,000, 1,500 and 2,000 had little effect on the median differ-ences. The interquartile ranges generally continued to narrow, but the additional gains were smaller. Based on these two comparisons and the cost of evaluating each item, we selected 500 items for the benchmark. 
+
+4.4 Function output prediction versus intermediate variable prediction (RQ2) 
+
+CRUXEval-O asks for the return value of a function on a given input, whereas CFR-bench asks for the value of a variable at a specified point in a program. Each point in Figure 8 represents one model, with CFR-bench accuracy on the horizontal axis and CRUXEval-O accuracy on the vertical axis. Points above the diagonal y = x indicate higher accuracy on function outputs. The vertical distance from the diagonal gives the absolute difference between the two scores. Some models perform well on both tasks. On the 800 items in CRUXEval-O, GPT-6.2-sol and DeepSeek-V4.1-Flash answered 800 and 795 correctly, achieving 100% and 99.375% accuracy, respectively. On CFR-bench, their accuracies were 98.98% (486/491) and 96.99% (483/498). For other models, the two scores differed considerably. GPT-4, for example, scored about 75% on CRUXEval-O but less than 10% on CFR-bench in the comparison shown in Figure 8. 10 y = x 
+
+> 0% 0% 20% 20% 40% 40% 60% 60% 80% 80% 100% 100%
+
+CFR-bench accuracy CRUXEval-O accuracy            
+
+> Qwen2.5-72B Qwen3-Coder GPT-4.1-mini GPT-4 CodeLlama-70B Claude-3.7-Sonnet Gemini-2.0 MiniMax-M2 MiniMax-M1 Gemini-2.5 GLM-5 Kimi-K2 DeepSeek-V3.1 DeepSeek-V3.2 Claude-Sonnet-4 Gemini-3 Claude-Sonnet-4.5 GLM-4.5 DeepSeek-V3.2-Thinking Grok-4
+> GPT-6.2-sol DeepSeek-V4.1-Flash
+> Qwen DeepSeek GLM MiniMax Kimi GPT Gemini Grok Claude Code LLM
+
+Figure 8: Model accuracy on CFR-bench and CRUXEval-O. GPT-4.1-mini and DeepSeek-V3.2 both scored close to 70% on CRUXEval-O, a difference of about one percentage point. On CFR-bench, their scores were approximately 6% and 59%, respectively, more than 50 points apart. Models with similar accuracy on function outputs can thus differ sub-stantially when asked for a variable’s value at a specified location. Figure 9 examines this difference for 14 code models. 0 10 20 30 40 50 60 010 20 30 40 50 60 
+
+CFR-bench accuracy (%) CRUXEval-O accuracy (%) (a) Overall distribution      
+
+> 2.0 2.5 3.0 3.5 4.0 4.5 34 36 38 40 42 44 46 48 50 52 54 56
+
+CFR-bench accuracy (%) CRUXEval-O accuracy (%) (b) Enlarged view  
+
+> y = x
+> 14 code models
+> CRUXEval-O: ≈36%–54% CFR-bench: ≈2%–4%
+> CodeLlama-70B-Inst CodeReasoner-7B CodeLlama-70B Qwen2.5-Coder-7B-Inst DS-Coder-33B StarCoder2-15B CodeIO DS-Coder-6.7B Qwen2.5-Coder-7B CodeLlama-34B CodeGemma-7B CodeLlama-13B Gemma-7B StarCoder2-7B
+
+Figure 9: Accuracy of code models on CFR-bench and CRUXEval-O: overview and enlarged view. All 14 code models lie above the diagonal in Figure 9(a). Their accuracies range from approximately 36% to 54% on CRUXEval-O but cluster around 2% to 4% on CFR-bench. The difference exceeds 30 percentage points for every model, with a median of about 43 points. The decline in accuracy on intermediate variable prediction is thus common to all the code models examined in this comparison. 11 Figure 9(b) shows that the advantage of larger models within a family also narrows. CodeLlama-13B, 34B and 70B score approximately 40%, 43% and 52% on CRUXEval-O, respectively, but all three score below 4% on CFR-bench. StarCoder2-15B leads StarCoder2-7B by about 12 percentage points on CRUXEval-O and only about one point on CFR-bench. For these two families, output pre-diction alone may overstate the gains in intermediate variable prediction associated with increasing model size. 
+
+4.5 Performance of large language models on CFR-bench (RQ3) 
+
+Table 3 reports accuracy for all 42 models. Scores range from 1.6% to 98.98%, with a median of 32.9%. Three models exceed 90%, and 13 score below 10%. The two highest-scoring models, GPT-6.2-sol and DeepSeek-V4.1-Flash, both answered 481 of the 500 items correctly. Only the former was correct on five additional items, and only the latter on two. Thus, despite the wide range of scores across models, the current benchmark has limited power to distinguish these two models. Table 3: Accuracy of the 42 models on CFR-bench (%).                                                                   
+
+> Model Acc. Model Acc.
+> GPT-6.2-sol 98.98 Gemini-2.5-Flash 32.4 DeepSeek-V4.1-Flash 96.99 GPT-3.5-turbo 31.2 DeepSeek-V3.2-Thinking 91.4 GLM-5 28.4 Grok-4 87.6 GLM-4.5 26.0 DeepSeek-V3.2 76.4 MiniMax-M2 24.2 Claude-Sonnet-4.5 76.2 MiniMax-M2.5 24.2 DeepSeek-V3.1 72.4 CodeReasoner-7B 15.2 Claude-Sonnet-4 71.2 Qwen2.5-Coder-7B-Instruct 10.4 Gemini-3-Flash-Preview 70.2 GLM-4-Flash 8.6 Kimi-K2 68.0 Qwen2.5-Coder-7B 6.4 GPT-4 67.6 CodeIO 4.8 GPT-4.1-mini 65.2 CodeLlama-70B 4.6 Qwen3-Next-80B-Instruct 63.8 DeepSeek-Coder-6.7B-Base 4.0 Qwen3-Coder-480B-A35B-Instruct 63.8 CodeLlama-70B-Instruct 3.8 Qwen3-235B-Instruct 62.6 StarCoder2-7B 3.0 Claude-3.7-Sonnet 62.6 CodeLlama-34B 3.0 Gemini-2.0-Flash 56.8 DeepSeek-Coder-33B-Base 2.8 Qwen3-32B 47.2 Gemma-7B 2.8 GPT-4o 47.0 StarCoder2-15B 2.2 MiniMax-M1-80k 43.4 CodeLlama-13B 2.2 Qwen2.5-72B-Instruct 33.4 CodeGemma-7B 1.6
+
+Performance also varies across versions within a family. DeepSeek-V3.1 and DeepSeek-V3.2 score 72.4% and 76.4%, respectively, a difference of 4.0 percentage points. DeepSeek-V3.2-Thinking reaches 91.4%, 15.0 points above DeepSeek-V3.2. In the Qwen3 family, by contrast, the code model and general-purpose models perform similarly. Qwen3-Coder-480B-A35B-Instruct scores 63.8%, matching Qwen3-Next-80B-Instruct and exceeding Qwen3-235B-Instruct by only 1.2 points. In this group, the code-optimized model shows no clear advantage on intermediate variable prediction. 12 To examine individual stages of the computation, we asked follow-up questions about programs that neither GPT-6.2-sol nor DeepSeek-V4.1-Flash solved. In the sensor-processing example id-00509 ,the program calls a transformation function on each reading, filters the results, sums and scales the retained values, and truncates the result to two decimal places. The reference answer is −16 .13 .The models returned −16 .14 and −8.23 , respectively. When asked separately about filtering and summation, both correctly reported that 63 readings remained. The first model did not give their sum, and the second gave an incorrect sum. When supplied with the correct sum, both obtained the correct final answer. The original answers alone do not distinguish performance on filtering from performance on numerical aggregation. Queries about the intermediate values allow us to examine these stages separately. Whether a benchmark captures an improvement in reasoning also depends on what it asks the model to predict. In the threshold example from the introduction, suppose the threshold is 100 and the true total is 120. Even if a model omits a return value of 10, it still correctly predicts that the total exceeds the threshold. Conversely, improving its estimate from 110 to 120 leaves its output prediction score unchanged. If training and model selection rely heavily on leaderboards for tasks such as function output prediction, models may become overly adapted to familiar question formats, while progress in tracking state across calls goes unnoticed. Asking directly for the updated value makes such differences observable. 
+
+## 5 Conclusion 
+
+We introduced CFR-bench to assess how well large language models track changes in program state across function calls. Its primary task is intermediate variable prediction. We obtain reference values by executing instrumented programs and control the difficulty distribution using both the call struc-ture of each run and the responses of reference models. For the two model pairs studied, increasing the sample size from 100 to 500 substantially reduced variation in the accuracy differences across resamples. Further increases yielded smaller gains. Balancing stability against evaluation cost, we selected 500 items from more than 6,000 candidates. Across 42 LLMs, accuracy on CFR-bench ranged from 1.6% to 98.98%. Some models performed well on both CRUXEval-O and CFR-bench, while others did not retain their advantage on function output prediction when asked to predict intermediate values. The gap between CodeLlama-70B and 13B and that between StarCoder2-15B and 7B were both about 12 percentage points on function output prediction. In the same comparison, both gaps were below two points on intermediate vari-able prediction. Relying on function outputs alone may therefore overstate the gains in complex code reasoning associated with larger models. When different intermediate values lead to the same output, testing only the final result can also obscure improvements in state tracking. CFR-bench complements output prediction by asking for the value of a variable after an update. Future work could link queries about argument passing, function returns and variable updates within the same program to test whether predictions remain consistent across successive stages of execution. Extending these queries to calls across files and repositories would broaden the scope of the evaluation. 
+
+## Acknowledgments and Disclosure of Funding 
+
+This work was supported by the Beijing Natural Science Foundation (Grant No. 4262026). 13 References 
+
+[1] Zezhou Yang, Sirong Chen, Cuiyun Gao, et al. Deep learning based code generation methods: Literature review. Journal of Software , 2024, 35(2): 604–628. In Chinese. [2] Juyong Jiang, Fan Wang, Jiasi Shen, et al. A survey on large language models for code generation. ACM Transactions on Software Engineering and Methodology , 2026, 35(2): 1–72. [3] Yihong Dong, Xue Jiang, Jiaru Qian, et al. Survey on code generation with LLM-based agents. Journal of Software , 2026, 37(8): 3089–3115. In Chinese. [4] Ruizhuo Zhao, Zichang Qu, Guoying Chen, et al. Research progress in evaluation techniques for large language models. Journal of Data Acquisition and Processing , 2024, 39(3): 502–523. In Chinese. [5] M. Chen, J. Tworek, H. Jun, et al. Evaluating large language models trained on code. arXiv:2107.03374, 2021. [6] C. E. Jimenez, J. Yang, A. Wettig, et al. SWE-bench: Can language models resolve real-world GitHub issues? Proceedings of the 12th International Conference on Learning Representations . ICLR, 2024: 54107–54157. [7] Jiawei Liu, Chunqiu Steven Xia, Yuyao Wang, et al. Is your code generated by ChatGPT really correct? Rigorous evaluation of large language models for code generation. Advances in Neural Information Processing Systems . 2023, 36: 21558–21572. [8] Chenxiao Liu, Shuai Lu, Weizhu Chen, et al. Code execution with pre-trained language models. 
+
+Findings of the Association for Computational Linguistics: ACL 2023 . ACL, 2023: 4984–4999. [9] Junkai Chen, Zhiyuan Pan, Xing Hu, et al. Reasoning runtime behavior of a program with LLM: How far are we? Proceedings of the 2025 IEEE/ACM 47th International Conference on Software Engineering .IEEE, 2025: 1869–1881. [10] Jun Gao, Yun Peng, Qian Qiao, et al. CoRE: A fine-grained code reasoning benchmark beyond output prediction. Findings of the Association for Computational Linguistics: ACL 2026 . ACL, 2026: 9446–9459. [11] A. Gu, B. Rozière, H. J. Leather, et al. CRUXEval: A benchmark for code reasoning, understanding and execution. Proceedings of the 41st International Conference on Machine Learning . PMLR, 2024, 235: 16568–16621. [12] N. Jain, K. Han, A. Gu, et al. LiveCodeBench: Holistic and contamination free evaluation of large language models for code. Proceedings of the 13th International Conference on Learning Representations . ICLR, 2025: 58791–58831. [13] Kaiwen Yan, Yuhang Chang, Zirui Guo, et al. STEPWISE-CODEX-Bench: Evaluating complex multi-function comprehension and fine-grained execution reasoning. arXiv:2508.05193, 2025. [14] Xueying Du, Mingwei Liu, Kaixin Wang, et al. Evaluating large language models in class-level code generation. Proceedings of the IEEE/ACM 46th International Conference on Software Engineering .ACM, 2024: 1–13. [15] Jia Li, Ge Li, Yunfei Zhao, et al. DevEval: A manually-annotated code generation benchmark aligned with real-world code repositories. Findings of the Association for Computational Linguistics: ACL 2024 .ACL, 2024: 3603–3614. [16] Ying Wang, Qiancheng Zi, Xin Peng, et al. Failure reproducing test case generation method based on large language model. Journal of Software , 2026, 37(4): 1690–1714. In Chinese. [17] Guang Yang, Yu Zhou, Xiang Chen, et al. CodeScore-R: An automated robustness metric for assessing the functional correctness of code synthesis. Journal of Computer Research and Development , 2024, 61(2): 291–306. In Chinese. [18] Ruiyang Xu, Jialun Cao, Yaojie Lu, et al. CRUXEVAL-X: A benchmark for multilingual code reasoning, understanding and execution. Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics, vol. 1 . ACL, 2025: 23762–23779. [19] J. Kim, Cen Zhang, Y. Kim, et al. COIN: A live, large-scale benchmark for semantics-to-input code reasoning. Proceedings of the 2026 Conference on Empirical Methods in Natural Language Processing .ACL, 2026: 48428–48453. 
+
+14 [20] Changshu Liu, Yang Chen and R. Jabbarvand. Assessing coherency and consistency of code execution reasoning by large language models. Proceedings of the 2026 IEEE/ACM 48th International Conference on Software Engineering . ACM, 2026: 195–207. [21] Wenyi Ou, Yijian Wu, Chenyi Huang, et al. Question-answering capability evaluation of large language models on Linux kernel development knowledge. Journal of Software , 2026, 37(8): 3116–3143. In Chinese. [22] Xing Cui, Jingzheng Wu, Tianyue Luo, et al. An LLM-based README generation framework via code-aware representation and dual-stage optimization. Journal of Computer Research and Development , 2026, 63(4): 918–942. In Chinese. [23] Junlong Li, Daya Guo, Dejian Yang, et al. CodeI/O: Condensing reasoning patterns via code input-output prediction. Proceedings of the 42nd International Conference on Machine Learning .PMLR, 2025, 267: 34471–34489. [24] Yunkun Wang, Xuanhe Zhang, Junxiao Han, et al. CodeGlance: Understanding code reasoning challenges in LLMs through multi-dimensional feature analysis. Proceedings of the 2026 34th IEEE/ACM International Conference on Program Comprehension . ACM, 2026: 257–269. [25] Changshu Liu, A. Ghazanfari, Yang Chen, et al. Evaluating code reasoning abilities of large language models under real-world settings. arXiv:2512.14917, 2025. [26] F. Maia Polo, L. Weber, L. Choshen, et al. tinyBenchmarks: Evaluating LLMs with fewer examples. 
+
+Proceedings of the 41st International Conference on Machine Learning . PMLR, 2024, 235: 34303–34326. [27] M. Weiser. Program slicing. IEEE Transactions on Software Engineering , 1984, SE-10(4): 352–357. [28] Yizhong Wang, Y. Kordi, S. Mishra, et al. Self-Instruct: Aligning language models with self-generated instructions. Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics, vol. 1 . ACL, 2023: 13484–13508. [29] Yuxiang Wei, Zhe Wang, Jiawei Liu, et al. Magicoder: Empowering code generation with OSS-Instruct. 
+
+Proceedings of the 41st International Conference on Machine Learning . PMLR, 2024, 235: 52632–52657. [30] Yingquan Zhao, Bokai Zhang, Zan Wang, et al. Java new feature test program generation based on large language models. Journal of Software , 2026, 37(7): 2694–2718. In Chinese. [31] Shuzheng Gao, Xin-Cheng Wen, Cuiyun Gao, et al. What makes good in-context demonstrations for code intelligence tasks with LLMs? Proceedings of the 38th IEEE/ACM International Conference on Automated Software Engineering . IEEE, 2023: 761–773. [32] S. Kullback and R. A. Leibler. On information and sufficiency. The Annals of Mathematical Statistics ,1951, 22(1): 79–86. [33] Mingqi Zheng, Xiaohui Chen, Bing Liu, et al. Survey of chain-of-thought generation and enhancement methods in prompt learning. Computer Science , 2025, 52(1): 56–64. In Chinese. [34] J. Wei, Xuezhi Wang, D. Schuurmans, et al. Chain-of-thought prompting elicits reasoning in large language models. Advances in Neural Information Processing Systems . 2022, 35: 24824–24837. [35] T. Kojima, Shixiang Shane Gu, M. Reid, et al. Large language models are zero-shot reasoners. Advances in Neural Information Processing Systems . 2022, 35: 22199–22213. [36] Muzi Qu, Liangyi Kang, Jie Liu, et al. CodeLLMTuner: Code LLM selection and decoding parameter tuning framework based on sample reusing. Journal of Software , 2026, 37(5): 2131–2150. In Chinese. [37] B. Efron. Bootstrap methods: Another look at the jackknife. The Annals of Statistics , 1979, 7(1): 1–26. 
+
+15

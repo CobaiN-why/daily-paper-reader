@@ -1,0 +1,489 @@
+Title: Beyond Linear Exploration: Tree-Guided Code Retrieval for Automated Program Repair
+
+URL Source: https://arxiv.org/pdf/2612.38524v1
+
+Published Time: Thu, 24 Dec 2026 02:25:11 GMT
+
+Number of Pages: 13
+
+Markdown Content:
+# Beyond Linear Exploration: Tree-Guided Code Retrieval for Automated Program Repair 
+
+Jiawen Song, Bingfei Zhang, Sai Gao, Hao Wu, Yinxia Hong, Xueyao Zhang Zhengxin Luo, Junwei Xing, Hui Li, Yunpeng Peng, Zhi Zang 
+
+Baidu Inc. 
+
+Abstract —Effective code retrieval—identifying the code loca-tions relevant to a given issue—is a prerequisite for automated program repair. Current LLM agents explore a repository through free, multi-turn tool calls whose observations accumulate in the context as one linear trace; the retrieval state (what has been explored, what remains, which hypotheses are open) is held only implicitly by the LLM. We observe two recurring failures of such linear exploration: direction drift , where the LLM repeatedly explores already-covered regions, and premature termination ,where retrieval stops before verifying critical hypotheses. We propose TREE RA, a tree-guided retrieval agent that keeps the retrieval state explicit and persistent: a search tree whose frontier and edge lifecycle are controlled by an external scheduler, while the LLM decides what to explore next. Retrieved code is annotated as evidence with modification priorities and synthesized into a summary whose file and line anchors are resolved against repository content. On SWE-bench Verified, T REE RA reaches 76.8% resolved, 2.8 percentage points over the same repair agent without it, and achieves higher localization precision than Agentless and LocAgent re-run with the same LLM (0.732 vs. 0.645 on the same instances). We further evaluate on SWE-bench Pro, with component ablations, tree-free agentic baselines and alternative scheduling policies, and analyze cost and the two failure modes on the trajectories. 
+
+Index Terms —code retrieval, retrieval tree, code localization, structured exploration, automated program repair 
+
+I. I NTRODUCTION 
+
+Identifying the code locations relevant to a reported issue— 
+
+code localization —is a prerequisite for virtually all automated program repair tasks. Recent benchmarks such as SWE-bench [1] and its human-validated subset SWE-bench Verified (500 instances) [2] have confirmed that localization quality directly determines repair success [1]. Current localization approaches fall into two groups. General-purpose coding agents such as SWE-agent [3] and OpenHands [4] give the LLM free-form access to the repos-itory through tool calls and leave the search strategy to it. Localization-specific methods, which define the state of the art for this stage, add structure to the search: Agentless [5] localizes through a fixed hierarchy of prompts (file, code element, line), LocAgent [6] lets an LLM agent traverse a heterogeneous code graph, and OrcaLoca [7] schedules agent actions by priority over a code graph. None of them makes the exploration directions that the LLM opens, and whether each has been resolved, an explicit and persistent state that controls the search. 
+
+Linear exploration. We call an agent’s retrieval linear 
+
+when it is carried out within one growing context: each tool call and its observation are appended to the same conversation, and the next step is decided by reading this linearly growing trace. Exploration thus continues along a single line of rea-soning, and what has been explored and what remains open are held only implicitly in that trace. Linear does not mean single-file or sequential—such an agent may open many files or revisit earlier hypotheses—but every step extends the same accumulated context rather than a retrieval state kept outside the LLM. We observe two recurring failure modes of linear explo-ration: direction drift , where the agent repeatedly revisits already-covered code regions, and premature termination ,where the agent declares retrieval complete before verifying critical hypotheses. In this paper we present T REE RA, a retrieval agent whose contribution is explicit, persistent retrieval state under frontier and lifecycle control, with a tree as its data structure . Nodes represent code contexts and edges represent four types of exploration decisions (depth tracing, breadth scanning, hy-pothesis verification, upstream tracing). A frontier scheduler dispatches pending edges each round; edge lifecycle manage-ment closes stale and failed directions; retrieved blocks are annotated as evidence and summarized with anchors resolved against repository content. We evaluate T REE RA on SWE-bench Verified and SWE-bench Pro against the same repair agent without it and against Agentless and LocAgent, and study its components, scheduling policies and cost (Section IV). Our main contributions are:  
+
+> •
+
+A tree-guided code retrieval framework that keeps the re-trieval state explicit and persistent, replacing linear LLM exploration with a three-phase pipeline: tree exploration with frontier scheduling and ordered parallel dispatch, evidence annotation with EVIDENCE tagging, and an-chored summarization that produces evidence-grounded summaries for downstream repair.  
+
+> •
+
+Three complementary robustness mechanisms—edge management, protocol compliance enforcement, and graceful degradation—that keep code exploration bounded and reduce the effect of malformed or incomplete LLM outputs.  
+
+> •
+
+An evaluation on SWE-bench Verified and SWE-bench arXiv:2612.38524v1 [cs.SE] 23 Dec 2026 Pro against the same repair agent without T REE RA, with ablations that remove one component at a time, tree-free agentic baselines and alternative scheduling policies under identical round and time limits, and an analysis of cost and of the two failure modes. II. R ELATED WORK 
+
+A. LLM-Based Software Engineering Agents 
+
+The advent of LLMs has spurred the development of au-tonomous agents [16], [17] that interact with software repos-itories through tool-use interfaces. SWE-agent [3] introduces an agent-computer interface that maps repository actions to bash commands, enabling LLMs to navigate and edit code. OpenHands [4] generalizes this paradigm with the CodeAct agent architecture, which consolidates file editing, command execution, and web browsing into executable code snippets. RepairAgent [8], the first autonomous LLM-based agent for program repair, equips the LLM with bug-specific tools for reading code, searching the codebase, and validating patches. SWE-Search [13] applies Monte Carlo Tree Search (MCTS) to software agents, enabling backtracking and iterative refinement of solution trajectories. While SWE-Search uses tree search at the solution level (exploring alternative patch trajectories), our approach applies structured search at the retrieval level— organizing code exploration itself as a search tree with explicit, persistent exploration state. Recent coding agents also give the LLM more structure for exploration. Claude Code delegates search to a read-only Explore sub-agent with its own context [24], and several agents expose task-list tools that the LLM can update while it works. In both cases the LLM decides what is recorded and whether the record is followed, whereas T REE RA keeps and enforces the exploration state in a controller outside the LLM. Section IV-C compares T REE RA with both. 
+
+B. Code Localization for Program Repair 
+
+Code localization has been studied extensively in the fault localization and repair literature [19]. Spectrum-based tech-niques (SBFL) [10] rank suspicious program elements using test execution traces, while information-retrieval methods [11] leverage textual similarity between bug reports and source code. More recently, LLM-based approaches [18] have shifted localization from static analysis to prompt-driven retrieval. Agentless [5] performs hierarchical localization through a three-layer prompting pipeline (file → code elements → fine-grained lines) without any agent loop. LocAgent [6] constructs a directed heterogeneous code graph and uses LLM-guided multi-hop traversal to locate relevant code at file, module, and function granularity. RepoGraph [14] builds a repository-level code graph as a plug-in module that provides structural navigation for both procedural and agent-based frameworks. OrcaLoca [7] integrates priority scheduling with distance-aware context pruning over a simplified code graph. These methods structure the search space or the procedure; none keeps the exploration directions the LLM opens, and their resolution, as an explicit state that controls the search, which is what T REE RA adds. 
+
+C. Retrieval-Augmented Code Understanding 
+
+Retrieval-augmented generation (RAG) [12] combines para-metric LLM knowledge with non-parametric retrieval to ground model outputs in external evidence. In the software en-gineering domain, retrieval-augmented approaches have been applied to code completion [20], [21], and AutoCodeRover [9] combines AST-aware code search with spectrum-based fault localization to retrieve bug-relevant context iteratively. Code Graph Model (CGM) [15] integrates repository code graph structures directly into the LLM’s attention mechanism, enabling the model to comprehend functions and files through both semantic information and structural dependencies. Unlike standard RAG, which retrieves fixed-size passages, code local-ization requires structured navigation across files, functions, and call chains. Our approach organizes this retrieval as a search tree with explicit, persistent exploration state, rather than flat document retrieval or graph traversal. III. A PPROACH 
+
+A. Overview 
+
+Given a repository and a natural language issue description, our goal is to identify the code locations relevant to the issue and produce a structured evidence summary for downstream patch generation. We design a three-phase retrieval pipeline, where each phase addresses a specific challenge in LLM-based code localization: 
+
+Phase 1: Retrieval tree exploration. Effective code lo-calization requires both depth (tracing call chains to reach root causes) and breadth (scanning related files to avoid missing relevant code). In linear exploration both are left to the LLM, which may drift between already-covered regions or stop before checking open hypotheses. We instead keep the retrieval state as an explicit search tree: every exploration direction is a typed edge recorded outside the LLM context, an external scheduler selects pending edges, an edge closes only by an explicit report or a lifecycle rule, and parent–child links between code contexts drive context construction. 
+
+Phase 2: Evidence annotation. Raw retrieved code varies greatly in relevance, and passing all of it to the repair agent wastes context and dilutes attention. We address this through a two-level annotation process: during retrieval, code blocks are implicitly classified by whether the LLM registered their files as tree nodes (valid) or not (invalid), forming an effective blocks map B; after exploration completes, the LLM assigns priorities (unfold/fold) and produces EVIDENCE tags that delineate the most diagnostic code regions within B, yielding a refined evidence set for summarization. 
+
+Phase 3: Summarization. Even after annotation, the col-lected evidence may span multiple files and contain redundant or overlapping information. A flat concatenation of evidence blocks does not provide the main agent with a coherent under-standing of the issue’s root cause. Moreover, directly asking the LLM to output code snippets in the summary introduces Phase 1 Tree Exploration Phase 2 Evidence Annotation Phase 3 Summarization until converged( T ) or budget Input Output Issue Repository               
+
+> retrieval tree T
+> N0 repo N1 ansi.go N2 tui/ N3 terminal.go N4 Render
+> E1 downward E2 lateral E3 verify E4 upward
+> frontier Q(FIFO)
+> E2 E3
+> scheduler
+> dispatch up to K=4 edges
+> (parallel once |Q| ≥ 2)
+> E2
+> focused ctx
+> E3
+> focused ctx
+> LLM LLM
+
+∥           
+
+> <tree_updates>
+> report / register / propose raw blocks evidence
+> effective blocks map B
+> ansi.go terminal.go tui/*.go
+> registered node ⇒valid block
+> EVIDENCE tagging
+> priority UNFOLD-k/ FOLD
+> LLM
+> UNFOLD-1 ansi.go : Render
+> FOLD tui/*.go
+> file / line anchoring
+> resolved against the repository
+> budgeted synthesis
+> UNFOLD in full, FOLD as refs
+> LLM
+> paths and line numbers come from the repository, not from the LLM tree narrative: explored, excluded and unverified edges
+> Evidence Summary
+> [U1] ansi.go Render Li-j
+> [F] tui/*.go
+> limitations: unverified edges
+> main agent (patch generation)
+> Robustness mechanisms
+> Edge management
+> no-yield edges are closed as failed / retired; for an incomplete round output, only the missing part is recovered
+> Protocol compliance enforcement
+> outputs checked against the protocol; a violation retries only the affected batch, with capped retries
+> Graceful degradation
+> when budgets run out, fall back to coarser evidence; failed or unexplored directions are reported as limitations
+> LLM LLM call system step key node completed edge pending edge failed / retired
+
+Fig. 1. Overview of the tree-guided code retrieval pipeline. The system takes an issue description and repository as input, explores the codebase via a structured search tree with ordered parallel edge dispatch (Phase 1), annotates collected code blocks as evidence (Phase 2), and produces an evidence-anchored summary (Phase 3). Edge management keeps exploration in Phase 1 progressing; protocol compliance enforcement and graceful degradation guard the outputs of Phases 2 and 3 (Section III-D). 
+
+hallucination risks—the model may fabricate file paths, shift line numbers, or invent function names that do not exist in the repository. We address this by synthesizing annotated evidence into a structured summary that distills key findings, organizing evidence by relevance and eliminating redundancy. Code in the summary is anchored to evidence blocks collected during Phase 1 and selected during Phase 2, and file paths and line ranges are resolved against the repository before they are emitted, so that the evidence passed to the main agent is grounded in repository content. Figure 1 illustrates the overall pipeline. Three robustness mechanisms (Section III-D) reduce the effect of malformed or incomplete LLM outputs: edge management during ex-ploration, and protocol compliance enforcement and graceful degradation on the annotation and summary outputs. 
+
+B. Retrieval Tree Exploration 
+
+The core of our approach is a retrieval tree that restructures linear, round-by-round exploration into structured search. The tree structure enables ordered parallel edge dispatch : multiple pending edges from the frontier are processed concurrently within a single retrieval round, following tree dependencies (parent nodes before child nodes), so one retrieval round can cover several related code regions. Once the frontier holds at least two pending edges, the parallel dispatch mechanism assigns each edge an independent, focused context rather than overloading a single LLM request with many edges at once; we observed instruction compliance to drop when many exploration directions share one context. We first describe the tree data model, then the frontier scheduling and parallel dispatch mechanism that drives exploration, and finally how context is constructed for each round. 
+
+Tree data model. We formally define the retrieval tree as a tuple T = ( N , E, Q), where N is the set of nodes, 
+
+E is the set of directed edges, and Q is the frontier queue of pending edges. Each node n ∈ N represents a code context with attributes: a unique identifier, entity type 
+
+τn ∈ {file , directory , symbol }, repository path pn,registration reason rn, and a boolean flag kn ∈ {0, 1}
+
+indicating whether the node contains direct evidence relevant to the query (i.e., its file hosts core implementation logic rather than merely serving as an entry point). Each edge 
+
+e ∈ E represents an exploration decision from a source node 
+
+se ∈ N , with attributes: a unique identifier, edge type τe,exploration description de, trigger reason, and status σe ∈{pending , active , completed , failed , retired }.The set of all edges from node n is denoted 
+
+E(n) = {e ∈ E | se = n}. Key nodes ( kn = 1) are prioritized in the annotation and summarization phases (Section III-C); their code is given the highest priority in the final evidence set. A node is sufficient when all its outgoing edges are closed and no further exploration is needed: sufficient (n) ⇐⇒ ∀ e ∈ E (n) : σe /∈ { pending , active }
+
+(1) We define three levels of convergence that determine when exploration terminates: 
+
+Edge convergence. An edge e converges when it has been explored and reported with productivity metadata by the LLM, or when the system closes it by a lifecycle rule (Table I): an edge that yields no new evidence over a fixed number of dispatch cycles becomes failed , and a pending edge without new evidence for a fixed number of rounds becomes 
+
+retired ; before either rule closes an edge whose tool results contain readable code, the edge is given one more cycle: converged (e) ⇐⇒ σe ∈ Σclosed (2) where Σclosed = {completed , failed , retired }.
+
+Node convergence. A node n converges when all its declared outgoing edges have converged and every required edge category is either covered or explicitly waived by the LLM: converged (n) ⇐⇒ (︁ ∀e ∈ E (n) : converged (e))︁ 
+
+∧ ∀ τ ∈ C :(︁ covered (n, τ ) ∨ waived (n, τ ))︁ 
+
+(3) where C = {trace , lateral , verify } is the set of required edge categories ( trace covers the downward and upward edge types defined below), covered (n, τ ) means at least one edge of category τ from n has converged, and waived (n, τ ) means the LLM has declared that category unnecessary for n via node_category_waiver (e.g., a leaf symbol node waiving the trace category because it has no callees or callers). The first conjunct ensures that all already-declared edges are explored before the node can exit the frontier; the second conjunct prevents the node from being considered sufficient while required exploration directions remain unaddressed. 
+
+Tree convergence. The entire retrieval tree converges when the frontier is empty and all key nodes have converged: converged (T ) ⇐⇒ Q = ∅ ∧ ∀ n ∈ N key : converged (n) (4) where Nkey = {n ∈ N | kn = 1} denotes the set of evidence-bearing key nodes. Tree convergence triggers the transition from Phase 1 (exploration) to Phases 2 and 3(annotation and summarization). This hierarchy guarantees that every direction the LLM has instantiated is reported, failed or retired before summarization; it does not guarantee that every relevant region of the repository has been instantiated (Section IV-F). Exploration also stops at the round or time budget; the summary then lists the edges left unexplored. We define four edge types for code exploration, grouped into the three categories of C above:  
+
+> •
+
+Downward (trace category): Tracing along call chains or containment hierarchies (e.g., “trace the ANSI process-ing function call chain in ansi.go ”).  
+
+> •
+
+Lateral (lateral category): Scanning sibling files or related components (e.g., “explore other rendering files in the tui/ directory”).  
+
+> •
+
+Verify (verify category): Hypothesis verification to confirm or rule out specific code locations (e.g., “con-firm whether the project defines its terminal backend in 
+
+terminal.go ”).  
+
+> •
+
+Upward (trace category): Upstream tracing to callers or definition origins (e.g., “trace callers of the Render 
+
+function”). At each round, the LLM outputs exploration results in a structured XML format ( <tree_updates> ) that reports completed edges with productivity metadata, registers new nodes discovered during exploration, and proposes new edges for subsequent rounds (Figure 2 shows an example state). This unified format co-locates exploration results and planning in a single structured output, reducing the LLM’s cognitive burden compared to requiring separate responses for different exploration actions.                           
+
+> Retrieval tree state
+> N0 repo
+> ✓E1 downward N1 ansi.go
+> ✓E4 upward N4 Render
+> E2 lateral N2 tui/
+> E3 verify N3 terminal.go
+> completed edges store: productive ·added ·observation
+> E2 lateral
+> E3 verify
+> · · ·
+> Frontier Q
+> FIFO
+> Current round tasks
+> injected into the LLM context
+> T1 E2 lateral: explore tui/
+> T2 E3 verify: check terminal.go
+> select Qt
+> completed pending
+> Fig. 2. Example retrieval tree state during exploration. Completed edges ( ✓)store productivity metadata, while pending edges (dashed blue) are placed in the frontier queue and injected as explicit tasks for the next LLM round.
+
+Frontier scheduling. Rather than allowing the LLM to freely choose exploration directions, we maintain a queue of pending edges (the frontier ) Q = {e ∈ E | σe = pending }
+
+and select tasks from this queue for each round. At the start of each round t, the system selects a subset Qt ⊆ Q of pending edges as explicit tasks and injects them into the LLM’s context. The LLM explores these edges using repository tools (read_file , grep_content , codebase_search ) and reports results via <tree_updates> . After parsing the output, the system updates edge statuses, adds newly proposed edges to Q, and computes Qt+1 . Exploration continues until the tree converges (Eq. 4) or the round budget is exhausted, so before summarization begins, every instantiated edge has been reported, failed, or retired, or, if the budget ran out, is listed as unexplored in the summary. This queue-driven approach targets direction drift —the common failure where the LLM repeatedly revisits already-covered regions. By explicitly assigning unexplored edges as tasks, the system keeps directions the LLM has proposed from being dropped because it later chose to investigate something else; Section IV-D measures drift directly. 
+
+Parallel edge dispatch. The frontier is kept in FIFO order. Exploration starts in serial mode, where a single LLM context works through the initial edges. Once the frontier holds at least two pending edges, the system switches to parallel mode and dispatches the pending frontier in FIFO order, up to a per-round cap of K edges (default K = 4 ): each dispatched edge is processed as an independent sub-call with its own focused, lightweight context (described below), and all sub-calls execute in parallel. The cap bounds the work done per round; because the mean frontier breadth stays below K it rarely binds, so a round usually dispatches the whole frontier and exploration proceeds level by level: edges discovered in round t are dispatched in round t + 1 , so a child edge is only dispatched after its parent has been examined. This parallelism reduces the number of rounds, covering in one round what would require multiple serial rounds. The tree supplies what this dispatch needs: a frontier of typed edges with parent–child dependencies that fix the order. Whether ordered dispatch and the tree pay off is tested in Section IV-C (C3, C2 and FlatFrontier, and against an Explore sub-agent baseline); their cost is reported in Section IV-E. 
+
+Context construction. The system employs two context construction strategies depending on the exploration phase. 
+
+Serial mode (early exploration, before the frontier holds two pending edges): The system reconstructs a full context prompt from persistent retrieval state rather than accumu-lating a long conversational history. As shown in Figure 3, the prompt contains four targeted parts: (1) Tree state : the current tree structure including all nodes, edge statuses, and the frontier queue, providing full visibility into exploration progress; (2) Related-node blocks : when the LLM registers a new node, it declares which existing nodes are semantically related (e.g., via call chains, imports, or type references), forming a code dependency graph that determines which code blocks to inject alongside the current frontier; for nodes without explicit declarations, file co-location and directory proximity serve as fallback heuristics; (3) Ancestor path code :source code from nodes along the current node’s parent chain in the tree, providing the retrieval motivation for why the current exploration direction was spawned; (4) Recent read blocks : code blocks read in the previous and current rounds within a sliding window, giving the LLM short-term memory of recent tool outputs. This rich context enables the LLM to plan the initial exploration strategy with global visibility into the tree state and discovered code dependencies. 
+
+Parallel mode (at least two pending edges): Once the fron-tier holds at least two pending edges, the system switches to parallel mode where each edge receives a focused , lightweight context containing only: the edge’s metadata (node path, edge type, exploration description), the original retrieval intent, and the edge’s own tool history (up to five recent successful tool-call results with truncated output). Global tree state, cross-edge code blocks, and ancestor paths are intentionally omitted—this keeps the LLM concentrated on converging its assigned edge rather than processing the growing global context, which we observed to degrade instruction compliance at large exploration depth. Cross-round continuity within each edge is maintained through the per-edge tool history; cross-edge continuity is preserved via prefetch distribution , where a parent edge’s successful tool results are propagated to newly registered child edges, allowing them to inherit relevant code context without re-reading. In both modes, the annotation phase (Section III-C) assigns importance priorities to blocks in B; the summarization phase then injects evidence according to a context budget—if the budget suffices, all valid blocks are included in full, otherwise only the highest-priority evidence is retained—preventing ex-cessive context from consuming too much of the main agent’s window or diluting its attention over sparse evidence. 
+
+Why FIFO. When a node proves relevant, its directly related neighbours are explored before second-order ones, so deeper exploration starts from their evidence. In the parallel phase the frontier is dispatched in FIFO order up to the per-round cap K (default K = 4 ), which bounds the work per round; because the mean frontier breadth stays below K, the                           
+
+> state serial rounds not used
+> State St
+> T,Q, related nodes, B
+> State St+1
+> T,Q, related nodes, B
+> State St+2
+> next round persist persist
+> fresh context, round t
+> 1tree state
+> 2related-node blocks
+> 3ancestor-path code
+> 4recent reads (window)
+> select
+> LLM retrieval round t
+> tool calls →<tree_updates> ,
+> <effective_blocks>
+> LLM
+> fresh context, round t+1
+> 1tree state
+> 2related-node blocks
+> 3ancestor-path code
+> 4recent reads (window)
+> select
+> LLM retrieval round t+1
+> tool calls →<tree_updates> ,
+> <effective_blocks>
+> LLM
+
+· · ·  
+
+> Avoided alternative: carry forward all previously unfolded code
+> such a prompt grows with every round
+
+Fig. 3. Stateless round-context reconstruction. In serial mode, each retrieval round rebuilds its prompt from persistent retrieval state, selecting only tree state, related-node blocks, ancestor-path code, and recent reads instead of carrying forward all previously unfolded code. 
+
+cap rarely binds and same-level siblings are usually dispatched together, so the order seldom changes what runs in a round. Same-round siblings cannot use each other’s evidence; they see each other’s blocks in the next round through the shared block registry and are reconnected during annotation and summary. Section IV-C compares this order with depth-first, relevance-ordered and LLM-selected scheduling. 
+
+C. Evidence Annotation and Summarization 
+
+During retrieval tree exploration, code blocks collected through tool calls are not treated uniformly. Instead, we employ a two-level process— node registration during retrieval implicitly identifies relevant code, and evidence tagging during annotation precisely delineates diagnostic code regions and assigns modification priorities—as illustrated in Figure 4. 
+
+Level 1: Block classification (retrieval phase). As the LLM explores the repository across multiple rounds, it reads code regions via tool calls and registers the corresponding files as nodes in the retrieval tree. This registration itself serves as an implicit relevance judgment: any code block associated with a registered node is considered valid , while code never accessed during exploration is implicitly invalid . The system maintains an effective blocks map B that aggregates these valid blocks, avoiding the need for the LLM to produce explicit valid/invalid annotations—a design that reduces per-round output complexity and lets the LLM focus on exploration rather than classification. Retrieval-round context injection is determined by the tree structure: code blocks from frontier nodes and their semantically related neighbors (as declared by the LLM during node registration, with co-location fallback), ancestor path code along the tree’s parent chain, and recently read blocks within a sliding window. The primary role of B is to serve as the curated evidence pool for the annotation and summarization phases that follow. 
+
+Level 2: Evidence tagging (annotation phase). Once the retrieval tree exploration completes, the system reads all valid blocks from B and presents their full source code to the LLM in annotation rounds. The LLM identifies which Tool results                 
+
+> read_file grep_content codebase_search
+> Block registry Effective-block parser
+> keeps blocks of registered nodes
+> SYS
+> Map Bnode registration
+> LLM
+> block of a registered node (valid) not registered (invalid)
+> Evidence context
+> valid blocks of B,full source, planned order
+> EVIDENCE tagging
+> select and scope code already shown; assign priority
+> LLM
+> Extracted evidence
+> tagged spans with priorities
+> File/line anchor
+> anchorEvidence
+> resolves exact line numbers
+> SYS
+> Evidence-anchored summary
+> UNFOLD : full code
+> FOLD : brief reference
+> by priority, within budget after exploration completes: all valid blocks of B
+> EVIDENCE tag example
+> <<<EVIDENCE file="src/ansi.go" priority annotation
+> scope="Render">>> UNFOLD-1 .. UNFOLD-4 core
+> ... anchored code lines ... FOLD supporting
+> <<<END_EVIDENCE>>>
+> Repository
+> repo check
+> LLM judges code it has been shown
+> SYS deterministic; paths and lines from the repository
+> RETRIEVAL ROUNDS (Phase 1)
+> ANNOTATION AND SUMMARY (Phases 2–3)
+
+Fig. 4. Evidence tagging and anchoring pipeline. During retrieval rounds, tool results are collected into the effective blocks map B through node registration— any file the LLM reads and registers is implicitly valid. In the annotation and summary phases, valid blocks are assigned priorities and converted into EVIDENCE tags, extracted, and anchored to real file line numbers before producing an evidence-anchored summary. 
+
+blocks contain core evidence requiring modification and which provide supporting context, producing EVIDENCE tags that precisely delineate the most relevant code regions: 
+
+<<<EVIDENCE file="src/ansi.go" scope="Render">>> ... exact code lines from the file ... <<<END_EVIDENCE>>> 
+
+Each EVIDENCE tag carries a priority annotation (UNFOLD-1 through UNFOLD-4 for core evidence that requires full code inclusion, or FOLD for supporting evidence that can be summarized). This is where the unfold/fold distinction is introduced—the LLM, now focused solely on evidence quality rather than exploration, can make fine-grained priority decisions. A token budget mechanism enforces that only the highest-priority evidence is shown in full, while lower-priority evidence is compressed—preventing excessive context from consuming too much of the main agent’s window or diluting its attention over sparse evidence. A key motivation for this two-level design is line-number hallucination : when an LLM is asked to summarize retrieved code and reference specific locations, it can generate plausible but non-existent file paths and line numbers, or attributes code to incorrect locations. This is particularly damaging for automated program repair, because the downstream patch generation phase relies on accurate location references to apply edits. The annotation phase is designed to leverage the LLM’s strength in understanding and selecting relevant code regions while avoiding its weakness in freely generating precise line numbers and content. Rather than asking the LLM to directly output file paths and line ranges—which invites hallucination—the EVIDENCE tagging mechanism asks the LLM only to select and scope evidence from code it has already read, with the tag content populated from verified retrieval results rather than freely generated text. 
+
+Anchoring. Because the annotation phase presents code directly from B in a planned order, the LLM does not need to recall or generate file paths—it simply marks evidence bound-aries on code it has already been shown. After the annotation is complete, the anchoring step ( anchorEvidence ) cross-references each EVIDENCE block against the actual repos-itory files to resolve precise line numbers, since the LLM’s scope boundaries may be approximate. Anchored evidence is included in the final output (Section IV-F). 
+
+Final summary. The summarization prompt also carries a narrative generated from the retrieval tree: the key nodes with their explored edges and whether each yielded evidence, the excluded directions, and the trigger of each edge; nodes that were force-converged without exploration are listed as unverified, and the summary must report them as a limitation. All anchored evidence blocks are organized by priority and injected according to the context budget: UNFOLD blocks are presented with full source code, while FOLD blocks are compressed into brief references; if the budget suffices, all evidence is included in full. This evidence-anchored summary is injected into the main agent’s context as the retrieval result, providing the patch generation phase with the selected code context, with file paths and line numbers taken from the repository rather than generated by the LLM. 
+
+D. Robustness Mechanisms 
+
+The retrieval agent runs with the LLM in the loop, and three kinds of failure recur: a round returns an incomplete output or a direction stops making progress; an annotation or summary output violates its protocol; and a usable result is still missing after recovery. Each could be repaired by retrying until it succeeds, but retries add calls and latency to a component whose cost is already substantial. Every mechanism therefore has a bounded budget that trades retrieval effectiveness against efficiency: recovery is local and cheap first, and once the budget is spent the system keeps what it has and marks what is uncertain. The budgets are listed in Table I, and each mechanism is ablated as a single switch in Section IV-C (C6– C8). 
+
+Edge management. Every exploration edge has an explicit lifecycle. An edge that keeps yielding no evidence is closed as failed or retired instead of consuming further rounds. An incomplete round output is repaired by recovering only its missing part rather than re-running the round. Because retrieval in the parallel phase ends only when every edge has been closed or the round budget runs out, the LLM cannot terminate it prematurely. 
+
+Protocol compliance enforcement. Annotation and sum-mary outputs are checked against their structured protocol, and a violation is retried for the affected batch only. Retries are capped, with a larger budget for long blocks, whose annotation saves more downstream context; core evidence that still lacks a fix hint is marked uncertain rather than retried further. Checks whose cost outweighs their benefit, such as re-annotating files flagged by the summary’s self-check, are not performed. 
+
+Graceful degradation. When these budgets are exhausted, the cheapest available step keeps the result usable: registered nodes that were never read in full are read before annotation, a failed annotation or summary falls back to coarser evidence instead of an empty result, and failed or unexplored directions are reported in the summary as limitations. IV. E VALUATION 
+
+To understand both what T REE RA can do and where it falls short, we evaluate it along four research questions. RQ1 (Effectiveness): does T REE RA raise the resolved rate of a re-pair agent on SWE-bench Verified and SWE-bench Pro? RQ2 (Ablation): how much does each mechanism of T REE RA contribute, and how does TREE RA compare with agentic retrieval that keeps explicit state without a tree or delegates to an exploration sub-agent? RQ3 (Retrieval quality): how precise and complete is T REE RA’s evidence, how does it vary with issue complexity, and does it reduce direction drift and premature termination? RQ4 (Cost): what does T REE RA cost, where does the cost come from, and how does it trade off against accuracy? 
+
+A. Experimental Setup 
+
+Dataset. We evaluate on SWE-bench Verified [1], [2], a benchmark of 500 real-world GitHub issues spanning multiple projects (django, sympy, matplotlib, sphinx-doc, scikit-learn, etc.) with ground-truth patches and developer-written test cases. Each issue requires the agent to understand a bug report, locate the relevant code, and produce a patch that passes all associated tests. To test retrieval on larger, multi-file changes in other languages, we add a subset of 300 of the 731 public SWE-bench Pro issues [22], drawn in proportion to each repository’s share (11 repositories; Go, Python, JavaScript and TypeScript) and fixed before any experiment in this paper; it matches the full set in language mix and patch size (15.0% vs. 14.4% single-file changes, median 4 changed files). Ablations run on S150, a random sample of 150 Verified instances stratified by repository and by the benchmark’s difficulty annotation, drawn with a fixed seed from metadata only; on S150, C0 and C1 resolve 73.3% and 78.0% (full benchmark: 73.9% and 76.8%). Instance lists are released with the artifact. 
+
+Metrics. We evaluate at two levels. Retrieval quality is measured against the locations changed by the ground-truth patch: file-level recall, precision and F1 of the files in the delivered evidence, and line-level recall of the changed lines; these are computed for C1 and the two localization baselines. 
+
+End-to-end effectiveness is measured by the resolved rate , the percentage of issues whose generated patch passes all relevant test cases. We report resolved rate over 499 of the 500 Verified instances (sympy-20590 is excluded because the upstream branch it depends on has been deleted, so its evaluation environment can no longer be built) and over all 300 Pro instances. Every empty patch, error or timeout is counted as a failure, and no instance is re-run selectively. We additionally report the empty-patch rate as a separate diagnostic, since empty patches indicate a failure to even attempt a fix rather than an incorrect fix. C0 and C1 are additionally run three times on S150, for which we report pass@3 and pass ∧3. 
+
+LLM backend. All configurations use GLM-5.1 [23] as the sole LLM, for both the repair agent and the retrieval agent, with the same agent build and identical round and time limits (Table I). In every run, future commits are removed and package and project-site downloads and web tools are blocked. Every LLM call, from the repair agent and from T REE RA, uses the same model settings. 
+
+Exploration protocol. Because SWE-bench repositories are popular open-source projects, the repair agent in every configuration is instructed to treat the repository as unfamiliar, and a tool-call gate rejects searches, reads, edits and shell commands whose paths or identifiers do not appear in the issue text or an earlier tool output. This keeps each configuration’s result a reflection of its own exploration rather than of recalled or fetched content. 
+
+Ablation configurations. We define the following config-urations to isolate the contribution of each T REE RA compo-nent; each ablation changes exactly one switch relative to C1:  
+
+> •
+
+C0 (NoRA): No retrieval augmentation. The main agent explores the repository freely with its own tools, without the retrieval agent or any exploration sub-agent, and generates patches directly.  
+
+> •
+
+C1 (T REE RA): Full T REE RA with tree-structured ex-ploration, ordered parallel edge dispatch, evidence an-notation and summarization, edge management, protocol compliance enforcement and graceful degradation.  
+
+> •
+
+C2 (NoTree): TREE RA without tree-structured explo-ration. The retrieval agent uses a flat strategy without the frontier queue, edge categories, or tree convergence; it still runs multiple rounds and annotates the files it selects, so it is a flat-retrieval condition rather than a naive one.  
+
+> •
+
+C3 (NoOrderedDispatch): C1 without ordered parallel edge dispatch.  
+
+> •
+
+C4 (NoAnnotation): C1 with retrieved blocks passed to the summary without evidence annotation. • C5 (NoSummary): C1 without the final summary: the repair agent receives the retrieval-tree narrative and the annotated evidence with its fix hints (one-line notes on why a block matters for the fix).  
+
+> •
+
+C6 (NoEdgeMgmt): C1 without edge management (Sec-tion III-D): edges are never failed or retired, and stalled nodes are not retried.  
+
+> •
+
+C7 (NoCompliance): C1 without protocol compliance enforcement: annotation and summary outputs are ac-cepted as first produced, without checks or retries.  
+
+> •
+
+C8 (NoDegradation): C1 without graceful degradation: when annotation or summarization fails, T REE RA returns no evidence for that part instead of falling back to coarser evidence.  
+
+> •
+
+FlatFrontier: an agentic baseline with persistent task state and a frontier queue but no tree: the retrieval agent keeps a flat FIFO list of pending exploration tasks.  
+
+> •
+
+Explore: the repair agent delegates retrieval to a retrieval sub-agent that we adapt from the built-in Explore sub-agent of Claude Code [24], whose form is the closest to a retrieval sub-agent and which is used frequently in a com-mercial coding agent. We add the same retrieval require-ments that T REE RA’s prompt states (read the code at every location that may need to change before reporting, and the same protocol for an unfamiliar repository) and port it into the same code base as T REE RA: T REE RA’s read-only tool set, untruncated reports, the same LLM, and C1’s repair-agent guidance with T REE RA replaced by this sub-agent, under the same provenance gate. Unlike the original submission, each of C3–C8 removes ex-actly one mechanism of Section III and keeps all others; C2 removes the tree together with the frontier and edge categories that depend on it. To compare scheduling policies, we further replace C1’s FIFO frontier order with depth-first, relevance-ordered and LLM-selected order under the same per-round dispatch cap K.
+
+TREE RA variants. C1 comes in two configurations that differ only in the repair agent’s retrieval guidance. The full C1, used for the ablation, prompts the repair agent that it may re-invoke TREE RA to check its edits after a fix (a post-edit completeness re-check). C1 lean omits this prompt, so the repair agent calls TREE RA less often—on demand and rarely again after an edit. On S150 the extra checking of the full version does not raise the resolved rate over C1 lean (Table III), while C1 lean costs fewer tokens and less time, so we adopt C1 lean as the default: the main results on both benchmarks (Table II), retrieval quality (Tables IV, V) and pass@3/pass ∧3are all reported under it. The full version, which backs the ablation, cost and drift analyses, additionally tightens evidence completeness through its post-edit re-check (Table VI). The two configurations share the same retrieval agent, so their retrieval quality is identical. 
+
+Evaluation mode. In the end-to-end test, the system op-erates in autonomous mode, where the main agent decides whether to invoke the retrieval agent; T REE RA is triggered on 307 of 499 cases. Retrieval quality (Section IV-D) is measured                                                                     
+
+> TABLE I PARAMETERS AND TIME BUDGETS OF TREE RA. Parameter Value round budget (default / max) 10 / 30 per-round dispatch cap K(par-allel mode) 4lateral budget /global active-edge cap 5 / 12 failed-edge retirement 2 dispatch cycles without new evidence stalled-edge retirement 3 rounds without progress protocol retries per output 2summary rounds 7evidence budget 48,000 chars tree size no cap on LLM-registered nodes; system fallback nodes capped at 8; bounded by the quotas above and by round and time budgets retrieval-agent timeout no global limit; 300 s per phase, 180 s for the final summary TABLE II END -TO -END RESULTS ON SWE-BENCH VERIFIED (499 INSTANCES )AND
+> SWE-BENCH PRO (300). P ASS @3 AND PASS ∧3ARE OVER THREE RUNS ON S150. Configuration Resolved Empty Rate ∆pass@3 pass ∧3Verified C0 (NoRA) 369 473.9 —81.3 67.3 C1 (T REE RA) 383 276.8 +2.8 82.0 72.0
+> Pro C0 (NoRA) 147 249.0 —––C1 (T REE RA) 155 051.7 +2.7 ––
+
+on a separate C1 run in a suggestion mode that recommends, but does not force, calling T REE RA. 
+
+Baselines. We compare against two recent localization methods:  
+
+> •
+
+Agentless [5]: Three-layer localization without agent exploration.  
+
+> •
+
+LocAgent [6]: Multi-hop localization via dependency graph traversal. Both use the same GLM-5.1 backend to isolate the effect of retrieval strategy from model capability. 
+
+B. RQ1: Overall Effectiveness 
+
+Table II presents the main results on SWE-bench Verified and SWE-bench Pro. Rate is resolved %; ∆ is the percentage-point gap vs. C0 (NoRA). All configurations run under the same GLM-5.1 backend and the same protocol; every failure counts, including empty patches and infrastructure errors. Localization-only tools (Agentless, LocAgent) are compared separately in Table IV. Retrieval augmentation improves the resolved rate from 73.9% (C0) to 76.8% (C1, our default C1 lean ), an increase of 2.8 percentage points (29 instances resolved only by C1 and 15 only by C0; McNemar exact p = 0 .049 ); C1 also produces fewer empty patches (2 vs. 4). 
+
+Evidence behind the gain. C1’s gain coincides with pre-cise, line-anchored evidence: T REE RA attains 0.732 localiza-tion precision (Table IV) with 1.61 fix-target files on average, and its advantage over Agentless widens on multi-file bugs TABLE III COMPONENT ABLATION , AGENTIC BASELINES AND SCHEDULING POLICIES ON S150. ∆ (PERCENTAGE POINTS ) IS RELATIVE TO C1; THE SCHEDULING ROWS VARY THE DISPATCH ORDER AT THE SAME PER -ROUND CAP K THAT C1’ S FIFO DEFAULT USES ; C1 LEAN IS THE LIGHTER VARIANT (LEANER PROMPT , NO POST -EDIT RE -CHECK ); CALLS AND TOKENS ARE MEANS PER INSTANCE . P REC . IS THE FILE PRECISION OF THE FIX TARGETS RETURNED BY THE FIRST RETRIEVAL CALL BEFORE THE FIRST EDIT , OVER THE INSTANCES WHERE THAT CALL RETURNED EVIDENCE (A DASH MARKS CONFIGURATIONS WITHOUT A RETRIEVAL -AGENT CALL ). I T DIFFERS FROM TABLE IV, WHICH USES C1                                                                                  
+
+> IN SUGGESTION MODE ON THE 381 V ERIFIED INSTANCES .Configuration Resolved ∆Calls Tokens Prec. C0 (NoRA) 110 −4.7 30.6 0.98M –C1 (T REE RA) 117 —81.5 1.95M 0.60 C1 lean 118 +0.7 55.8 1.57M 0.68 C2 (NoTree) 113 −2.7 51.6 1.90M 0.53 C3 (NoOrderedDispatch) 114 −2.0 105.2 2.51M 0.54 C4 (NoAnnotation) 114 −2.0 99.8 1.93M 0.52 C5 (NoSummary) 116 −0.7 85.4 2.04M 0.55 C6 (NoEdgeMgmt) 115 −1.3 92.3 2.25M 0.64 C7 (NoCompliance) 113 −2.7 86.1 2.09M 0.58 C8 (NoDegradation) 111 −4.0 86.3 2.15M 0.61 FlatFrontier 114 −2.0 56.6 1.73M 0.54 Explore 114 −2.0 56.5 2.15M –DFS order 114 −2.0 82.3 2.05M 0.59 Relevance order 117 0.0 88.5 2.05M 0.59 LLM-selected order 116 −0.7 82.5 1.93M 0.66
+
+(Table V). Section IV-D examines how often this evidence turns into a correct repair. 
+
+Variability. Across three runs on S150, C1 resolves 115– 118 instances (mean 116.7) and C0 110–116 (mean 112.3); pass@3 is 82.0% vs. 81.3% and pass ∧3 is 72.0% vs. 67.3%. 
+
+SWE-bench Pro. C1 resolves 155 instances (51.7%) and C0 147 (49.0%). 
+
+C. RQ2: Component Ablation 
+
+We ablate each mechanism and report resolved rate on S150 (Table III). All arms run in the same batch with the same build and the same round and time limits, and we verified from the run logs that each arm differs from C1 only in its switch. We anchor it on the full C1, whose ablated components lie in the shared retrieval agent, so the findings carry to the lean default. Because limits are matched but consumption is not, we report the actual calls and tokens next to each resolved rate. Paired over the instances where both C1 and the arm called T REE RA before the first edit, the precision difference (C1 minus arm) has a bootstrap 95% interval above zero only without the tree (C2, +0.078 [0.016, 0.139]) and without annotation (C4, +0.082 [0.016, 0.153]). 
+
+Tree structure (C1 vs C2). Removing the tree structure (C2) lowers the resolved rate to 75.3%, a 2.7pp drop from C1. In retrieval quality the difference lies in coverage rather than precision: C2 returns structured evidence on 46 S150 instances against C1’s 71, with similar file precision over all delivered evidence files (0.46 vs. 0.45; this counts every delivered file on S150, not the fix-target precision of Table IV) and line recall (0.77 in both). Qualitatively, the tree keeps queued directions in view instead of letting the agent return to the primary bug location, which matters for multi-file fixes; Section IV-F discusses a two-file case that C1 resolves and C2 does not. 
+
+Ordered parallel dispatch (C3). Dispatching pending edges without the level-by-level order resolves 114 instances (−2.0pp); it makes 105.2 calls and spends 2.51M tokens per instance, against C1’s 81.5 and 1.95M. 
+
+Evidence annotation and summary (C4, C5). Without annotation (C4), 114 instances are resolved (−2.0pp); its evidence package averages 55.7K characters on the instances that invoke T REE RA, against C1’s 63.5K, while C4 makes 99.8 calls per instance against C1’s 81.5. Annotation thus changes the package and the calls only modestly at this scale. Without the final summary (C5), 116 instances are resolved ( −0.7pp); the repair agent receives 58.5K characters of evidence per T REE RA-invoked instance instead of 63.4K, and its input is 1.53M tokens against 1.56M. 
+
+Robustness mechanisms (C6–C8). Without edge manage-ment (C6), 115 instances are resolved ( −1.3pp); unreported edges are continued more often (8.3 vs. 5.8 times per in-stance) and T REE RA makes 92.3 calls against 81.5. Without compliance enforcement (C7), 113 are resolved ( −2.7pp); no output is retried, and the cost is 86.1 calls and 2.09M tokens. Without graceful degradation (C8), 111 are resolved ( −4.0pp); the evidence shrinks to 53.5K characters per T REE RA-invoked instance against 63.4K, more retrieval results are flagged low-confidence (8 vs. 5), and the repair agent reads more (1.90M vs. 1.56M input tokens). 
+
+Explicit state without a tree. FlatFrontier keeps a persistent frontier of exploration tasks but no tree, so C1 vs. FlatFrontier isolates the tree and FlatFrontier vs. C2 isolates explicit task state: FlatFrontier resolves 114 instances, 2.0pp below C1 and 0.7pp above C2. Replacing the retrieval agent with the Explore retrieval sub-agent resolves 114 instances ( −2.0pp) at 56.5 calls and 2.15M tokens per instance, against C1’s 81.5 and 1.95M. 
+
+Scheduling policy. C1 dispatches the frontier in FIFO order at the per-round cap K = 4; replacing FIFO with DFS, relevance-ordered and LLM-selected dispatch at the same K
+
+resolves 114, 117 and 116 instances. The dispatch order has at most a secondary effect; the gains come from the tree-structured retrieval state that all orders share. 
+
+D. RQ3: Retrieval Quality 
+
+Beyond end-to-end resolved rate, we evaluate the quality of TREE RA’s code localization by comparing retrieved evidence against ground-truth patches (files and changed lines parsed from the golden diff). All baselines (Agentless, LocAgent) are re-run under the same GLM-5.1 backend on SWE-bench Verified (500) for a fair comparison. In the autonomous mode of Table II, whether the repair agent calls T REE RA varies from run to run (307 of 499 instances in the main run), which leaves few instances with a retrieval call to compare. To measure retrieval precision on more instances, we run C1 once more on Verified in a suggestion mode, in which the repair agent’s instructions recommend calling T REE RA but leave the TABLE IV RETRIEVAL QUALITY ON SWE-BENCH VERIFIED , ALL UNDER GLM-5.1,                                        
+
+> ON THE 381 INSTANCES WHERE THE MAIN AGENT CALLED TREE RA WITH A FIX INTENT BEFORE EDITING (SUGGESTION MODE ); T REE RA IS THE C1
+> LEAN CONFIGURATION .Config Hit Recall Precision F1 Acc@3 Elem Rec Line Rec #F Agentless 0.880 0.817 0.645 0.696 0.809 0.607 N/A 1.97 LocAgent 0.992 0.950 0.454 0.583 0.934 0.864 N/A 2.95 TREE RA 0.882 0.806 0.732 0.770 0.861 0.758 0.681 1.61
+
+decision to it; T REE RA is called on 447 of 497 instances. All TREE RA numbers in Tables IV and V come from this run and are computed with the same metric code as the baselines; the remaining analyses in this section use the main run. The two C1 configurations share the same retrieval agent, so these retrieval-quality numbers hold for both; we report them under C1 lean, our default configuration. We distinguish two evidence sets for T REE RA: its full evidence (all retrieved files, used for recall, aligned with the baselines’ full candidate lists) and its fix targets (the non-test source files that T REE RA’s summary lists as requiring modification, used for precision). T REE RA is a retrieval-for-repair component: it aims to provide sufficient and precise evidence for repair rather than to maximize recall. Recall/Hit in Table IV are computed over each method’s full returned files; Precision, F1, and #F use each method’s predicted set (fix targets for T REE RA, all candidates for baselines; test files are excluded from both). Elem Rec denotes function/class-level recall. Acc@3 (GT ⊆ top-3 files) is reported on the same cases; T REE RA’s ranking lists its fix targets first and then its other evidence files in the order they appear. T REE RA’s metrics use the retrieval calls the main agent made with a fix intent before its first edit, on the 381 instances where such a call returned evidence; baselines are restricted to the same instances for fairness. 
+
+Precision (fix targets). TREE RA achieves a localization precision of 0.732, compared with Agentless (0.645) and LocAgent (0.454). LocAgent’s higher recall comes at the cost of returning more candidate files (2.95 on average vs. TREE RA’s 1.61 fix-target files), diluting precision. 
+
+Recall / hit rate (full evidence). TREE RA’s hit rate (0.882, fraction of issues where at least one GT file is retrieved) compares with Agentless (0.880) and LocAgent (0.992); full recall (all GT files retrieved) is 0.806, against Agentless (0.817) and LocAgent (0.950). 
+
+Line-level localization. TREE RA anchors evidence to con-crete line ranges, recalling 68.1% of GT changed lines—an ability the file-/function-level baselines do not provide (N/A). 
+
+F1 (precision–recall balance). Computing per-instance F1 within each method’s own predicted set, T REE RA attains an F1 of 0.770, against Agentless (0.696) and LocAgent (0.583). LocAgent’s high recall is offset by low precision, and TREE RA has the highest F1 of the three. 
+
+Localization accuracy (Acc@3). On the same instances (with baselines restricted to them), TREE RA reaches an Acc@3 of 0.861, against Agentless (0.809) and LocAgent        
+
+> TABLE V PRECISION /HIT RATE BY GROUND -TRUTH COMPLEXITY ,ON THE COMMON SUBSET ;DISTANCE IS THE CALL -CHAIN DISTANCE FROM THE ISSUE TO THE GOLD FUNCTIONS ; T REE RA IS THE C1 LEAN CONFIGURATION .
+
+Gold files Distance Method Metric 1 2 3+ 0–1 ≥2Agentless Precision 0.656 0.597 0.468 0.742 0.503 Hit 0.882 0.879 0.818 0.921 0.830 LocAgent Precision 0.438 0.577 0.521 0.469 0.432 Hit 0.991 1.000 1.000 1.000 0.975 
+
+TREE RA Precision 0.737 0.684 0.731 0.781 0.674 
+
+Hit 0.873 0.971 0.857 0.927 0.841 
+
+(0.934). For retrieval-for-repair, where the downstream agent acts directly on the retrieved files, precise and compact evi-dence is more valuable than exhaustive candidate coverage. 
+
+Localization by bug complexity. Table V stratifies pre-cision and hit rate by the number of files modified in the ground-truth patch and by the call-chain distance from the issue to the gold functions, on the same common subset used for Acc@3. T REE RA’s precision is 0.737, 0.684 and 0.731 on issues with one, two and three or more gold files (332, 35 and 14 instances), and 0.781 vs. 0.674 at call-chain distance 0–1 vs. ≥2. Agentless falls from 0.656 to 0.468 by file count and from 0.742 to 0.503 by distance. LocAgent keeps a hit rate of 0.975–1.000 by returning more files, at a precision of 0.432–0.577. Over the 1234 retrieval calls, the final trees reach a mean depth of 1.3 (maximum 10) and a mean breadth, the largest number of nodes at one depth, of 3.2 (maximum 19). 
+
+From evidence to repair. Of the 307 instances where TREE RA was invoked, the tree reached all developer-modified files in 286, all of them entered the final evidence in 264, the repair agent edited all of them in 239, and 195 were resolved. Most losses therefore happen after retrieval: of the 264 instances whose evidence covered every developer-modified file, 69 were not resolved, 25 because the repair agent did not edit all of these files and 44 because its edit was wrong. 
+
+Direction drift and premature termination. We measure both failures directly from the trajectories (Table VI), using one extractor on the repair agent’s trajectory for both con-figurations (C1 here is the full configuration, measured on the autonomous main run); for C1 a file counts as explored when T REE RA’s tree or evidence covered it, and abandoned hypotheses are the tree’s failed or retired edges, which C0 does not record. C1 re-reads fewer files (6.3 vs. 8.0 per instance), repeats fewer identical tool calls (0.56 vs. 0.88), leaves fewer gold files seen but unexplored (0.012 vs. 0.022) and stops with incomplete evidence less often (5.4% vs. 6.8% of instances). The per-instance differences correlate only weakly with the resolved difference ( |r| ≤ 0.12 ), so lower drift alone does not explain which instances C1 gains. TABLE VI DRIFT AND PREMATURE -TERMINATION INDICATORS FOR THE FULL C1 ON                                                                                                 
+
+> VERIFIED (MEAN PER INSTANCE ), AND THE PEARSON CORRELATION BETWEEN THE PER -INSTANCE INDICATOR DIFFERENCE (C1 MINUS C0)
+> AND THE PER -INSTANCE RESOLVED DIFFERENCE ;FOR ABANDONED HYPOTHESES THE CORRELATION USES C1’ S VALUE .Indicator C0 C1 corr. repeated file visits 8.00 6.27 0.12 redundant tool calls 0.88 0.56 −0.07 abandoned hypotheses –0.59 −0.08 unexplored relevant paths 0.022 0.012 −0.11 stop with incomplete evidence 0.068 0.054 −0.12 TABLE VII COST ON SWE-BENCH VERIFIED (499 INSTANCES ;MEAN PER INSTANCE ). I NPUT INCLUDES CACHED INPUT . I NDENTED ROWS SPLIT THE FULL C1 BY SOURCE AND SUM TO ITS TOTAL ;THE RETRIEVAL -CONTENT AND PROTOCOL -PROMPT ROWS SPLIT THE INPUT OF THE SAME RETRIEVAL CALLS . T IME IS WALL -CLOCK FOR C0 AND C1 AND MODEL TIME FOR THE SOURCES . F OR AGENTLESS AND LOC AGENT ,THE TOTAL TOKENS OF THEIR LOCALIZATION STAGE ARE LISTED UNDER INPUT . T HE
+> C1 ROWS ARE THE FULL CONFIGURATION ; C1 LEAN ,THE DEFAULT ,
+> COSTS LESS (DEEP -LEAN ROW ,MEASURED ON S150). Config / source Calls Input Output Time (s) C0 (NoRA) 32.7 1.08M 7.4K 275 C1 (full) 85.5 2.08M 55.8K 1117 repair agent 26.4 1.18M 8.1K 271 of which carried evidence –0.38M ––TREE RA retrieval content ( ≥)48.7 0.27M 28.9K 870 TREE RA protocol prompt ( ≤)–0.48M ––annotation + summary 10.4 0.15M 18.8K 490 recovery 0.04 0.6K 0.0K 1Deep lean (S150) 50.0 1.32M 26.8K 667 Agentless (retrieval) 4.5 16.5K ––LocAgent (retrieval) 31.0 807K ––
+
+E. RQ4: Cost Analysis 
+
+The cost here is for the full C1 (the complete configuration, with the post-edit re-check); C1 lean, our default, costs less (quantified at the end of this section). Table VII reports per-instance calls, tokens and time over all 499 Verified instances. Each LLM call of C1 is attributed to its source from the run logs: the repair agent, including the evidence package it carries once retrieval returns; T REE RA’s retrieval rounds and edges, whose input we split into the fixed protocol prompt that every edge call re-sends (estimated as an upper bound) and the retrieval content; evidence annotation and summarization; and recovery calls that redo annotation when a key file received no evidence. Prompts are rebuilt from persistent state rather than accumulated history, so the per-edge context is bounded in the parallel phase; in the serial phase it grows with the tree. C1 uses 1.9 × the input tokens, 7.6 × the output tokens and 4.1 × the time of C0. The output overhead is the protocol’s structured emissions—per-round tree updates, evidence tags and fix rationale—which a general LLM not specialized for the format produces verbosely, and which fine-tuning for the mechanism could shorten (Section VI). Of the 1.00M extra input tokens per instance, at most 0.48M (48%) is the protocol prompt that keeps the LLM in the tree-update working mode; it does not grow with exploration and can be reduced by a leaner protocol or prefix caching. The retrieval content takes at least 0.27M; the repair agent uses 0.10M more than C0, making fewer calls (26.4 vs. 32.7) with the evidence package in its context; annotation and summary take 0.15M. The added exploration widens the scope to related code: both configurations have read about 91% of the gold edit locations before their first edit, and C1 has in addition read 1.9 non-gold source files per T REE RA-invoked instance against C0’s 1.1, which lowers the risk of missing related locations. 
+
+Cost follows difficulty. In autonomous mode the repair agent calls T REE RA only when it needs to. Grouping instances by the tokens C0 itself spends, T REE RA is invoked on 36% of the cheapest third and 86% of the most expensive third. C1 spends 0.60M input tokens per instance on the cheapest third against C0’s 0.20M, and 4.23M against 2.53M on the most expensive third, so the ratio falls from 3.0 × to 1.7 ×
+
+as the task gets harder. In suggestion mode, where the repair agent is told to use T REE RA and invokes it on 447 of 497 instances (Section IV-D), an instance costs 72.2 calls and 1.75M input tokens, against 85.5 and 2.08M in autonomous mode: T REE RA is invoked on more instances but is rarely called again after the first edit (13 post-edit calls against 236). 
+
+What the added work does. A passing test does not show that a repair was made carefully, so we also compare how C0 and C1 reach their patches on the instances where TREE RA was invoked. With T REE RA, 96.4% of edits were preceded by reading the code they replace (C0: 94.5%); on the 176 instances where other source files reference the changed functions, the trajectory examined 24% of those files (C0: 21%); and the repair agent made fewer calls (32.8 vs. 40.9) and, with the evidence package in its context, used 1.69M input tokens against C0’s 1.49M. The post-edit completeness check ran on 235 instances; it never led the repair agent to edit a further gold file, and in 9 instances it was followed by an edit to a non-gold source file, so in these runs it confirmed patches rather than extended them. 
+
+Cost–accuracy. A further deep lean setting starts from C1 lean, stops each retrieval once the fix location and its implementation have been read, and has the summary narrate the tree and give each fix hint once, with line numbers. On S150 it resolves 115 instances against C1 lean’s 117.5 (mean of two runs) at 84% of C1 lean’s tokens and 85% of its time (Table VII). Matching budgets on tokens, C0 reaches a comparable resolved rate only with far more computation: continued past its normal stop, C0 needs about 4.0 × C1 lean’s input tokens per instance to resolve 119 instances, against C1 lean’s 117.5, because C1 lean front-loads retrieval before editing while C0 accumulates context linearly within a single session. 
+
+Summary. The full C1’s extra cost is fully accounted for over 499 instances (Table VII): up to half is the fixed protocol prompt, the rest retrieval. Our default C1 lean is cheaper still— about 1.6 × C0’s input tokens on S150, against full C1’s 2.0 ×
+
+(Table III). F. Discussion 
+
+When does T REE RA help most? On Verified, T REE RA helps most on sympy (+6 of 74 instances), astropy (+3 of 22) and django (+3 of 231), and gives no gain on matplotlib. In django__django-10554 (ordering a union queryset), whose fix touches sql/query.py and sql/compiler.py ,the tree’s edges from QuerySet.union reached 
+
+Query.clone and clear_ordering in the first file and SQLCompiler.get_order_by and 
+
+get_combinator_sql in the second; C1 corrected the ordering in the compiler and passed, while C2 and FlatFrontier both edited only sql/query.py and failed. Conversely, on documentation-focused projects (e.g., sphinx-doc), T REE RA provides less benefit, as the code-oriented retrieval strategy is less effective for issues rooted in prose documentation. TREE RA can also mislead. In matplotlib__matplotlib-25332 its evidence centred on figure.py and missed cbook.py ,where the fix belongs, so C1 failed where C0 passed; in django__django-15973 the evidence listed 19 files without the migration autodetector, and C1 spread its patch over 8 files while C0 changed only the autodetector. 
+
+Precision–recall trade-off in retrieval. Retrieval methods trade precision for recall differently. LocAgent maximizes re-call (0.992 hit rate) by returning more candidate files (2.95 on average) at low precision (0.454). T REE RA instead optimizes for precise, repair-ready evidence: 1.61 files to modify per instance, precision 0.732, F1 0.770. 
+
+Failure analysis. Classifying every failure by pipeline stage, wrong edits to the right files are the largest group for both configurations: 44 of C1’s 116 failures and 83 of C0’s 130. Of the rest of C1’s failures, 35 never invoked T REE RA, retrieval missed a gold file in 11, a retrieved gold file was dropped from the evidence in 11, a gold file in the evidence was not edited in 11, and 4 runs failed; of C0’s, 41 did not edit every gold file and 6 runs failed. The main remaining limit is the repair step, not retrieval. 
+
+What convergence and anchoring guarantee. Conver-gence guarantees that every explicitly instantiated direction is reported, failed or retired before summarization, not that the repository is covered exhaustively; at the round cap the summary lists the edges left unexplored. Anchoring matches each delivered block against the file content, so its path and start line exist in the repository; where the match is partial or ambiguous the range is estimated or the first occurrence is taken and marked as less certain. It does not ensure that the anchored lines are the locations that need to change. 
+
+G. Threats to Validity 
+
+Internal validity. Our evaluation uses a single LLM back-end (GLM-5.1), which may limit generalizability to other models. As a simple cross-backend check, we also ran C0 and C1 on S150 with a newer model, DeepSeek-V4.1-Flash, and saw the same direction, with retrieval helping on a number of cases; a controlled multi-model study is left to future work. We report variance over three runs of the main configurations; ablations run once on S150 because of compute limits, and every failure, including infrastructure errors, is counted. Round and time limits are matched across configurations but token consumption is not, so we report it next to every result. 
+
+External validity. SWE-bench Verified covers real GitHub issues but not all bug types, and it is mostly Python; the SWE-bench Pro subset adds Go, JavaScript and TypeScript and larger multi-file changes, but not all regimes. 
+
+Construct validity. Resolved rate depends on the SWE-bench harness and its tests, some of which may be flaky or weak. We use the standardized harness without modification and report process measures of the trajectories that do not depend on the tests (Section IV-E). Data leakage is mitigated by removing future commits and blocking package downloads, project sites and web tools in every run. V. D ATA AVAILABILITY 
+
+Our replication package (https://anonymous.4open.science/ r/treera-artifact-F870) contains, for every configuration, the per-instance retrieval outputs, evidence summaries, localiza-tion lists and patches, plus the evaluation and analysis scripts, the full prompts of the repair agent and of T REE RA (with product names removed), the retrieval protocol specification and the parameters. The retrieval component is part of a deployed commercial product, so its source code cannot be released. VI. C ONCLUSION 
+
+We presented T REE RA, a retrieval agent that keeps explo-ration state explicit and persistent through a search tree, a frontier scheduler and edge lifecycle management. On SWE-bench Verified it raises the resolved rate of the same repair agent from 73.9% to 76.8% and names the files to modify with higher precision than Agentless and LocAgent; on SWE-bench Pro the gain is 2.7 points, and our default C1 lean adds about 1.6 × the agent’s input tokens. 
+
+Future work. Building T REE RA showed that a mechanism suited to the task can still be costly to run on a general-purpose LLM, because following its protocol carries a large overhead: up to half of the extra input tokens is the protocol prompt (Section IV-E), and dropping the compliance checks lowers the resolved rate (Section IV-C). A leaner protocol or prompt caching can reduce the prompt cost, but not the effort of keeping the model in protocol; fine-tuning the model for the mechanism could reduce both. Because the mechanism produces structured, verifiable traces, we see a recursive self-improvement loop—fine-tuning the model on its own trajecto-ries to follow the retrieval protocol natively—as a promising direction. REFERENCES [1] C. E. Jimenez et al., “SWE-bench: Can language models resolve real-world GitHub issues?” in Proc. ICLR , 2024. [2] OpenAI, “Introducing SWE-bench Verified,” Aug. 2024. [Online]. Avail-able: https://openai.com/index/introducing-swe-bench-verified [3] J. Yang et al., “SWE-agent: Agent-computer interfaces enable automated software engineering,” in Advances in Neural Information Processing Systems , vol. 37, 2024. [4] X. Wang et al., “OpenHands: An open platform for AI software developers as generalist agents,” in Proc. ICLR , 2025. [5] C. S. Xia, Y. Deng, S. Dunn, and L. Zhang, “Demystifying LLM-based software engineering agents,” in Proc. ACM Softw. Eng. (FSE) , 2025. [6] Z. Chen et al., “LocAgent: Graph-guided LLM agents for code local-ization,” in Proc. ACL , 2025. [7] Z. Yu et al., “OrcaLoca: An LLM agent framework for software issue localization,” in Proc. ICML , 2025. [8] I. Bouzenia, P. Devanbu, and M. Pradel, “RepairAgent: An autonomous, LLM-based agent for program repair,” in Proc. ICSE , 2025. [9] Y. Zhang, H. Ruan, Z. Fan, and A. Roychoudhury, “AutoCodeRover: Autonomous program improvement,” in Proc. ISSTA , 2024, pp. 1592– 1604. [10] J. A. Jones and M. J. Harrold, “Empirical evaluation of the tarantula automatic fault-localization technique,” in Proc. ASE , 2005. [11] J. Zhou and H. Zhang, “Where should the bugs be fixed?” in Proc. ICSE , 2012. [12] P. Lewis et al., “Retrieval-augmented generation for knowledge-intensive NLP tasks,” in Proc. NeurIPS , 2020. [13] A. Antoniades, A. Örwall, K. Zhang, Y. Xie, A. Goyal, and W. Wang, “SWE-Search: Enhancing software agents with Monte Carlo Tree Search and iterative refinement,” in Proc. ICLR , 2025. [14] S. Ouyang, W. Yu, K. Ma, Z. Xiao, Z. Zhang, M. Jia, J. Han, H. Zhang, and D. Yu, “RepoGraph: Enhancing AI software engineering with repository-level code graph,” in Proc. ICLR , 2025. [15] H. Tao, Y. Zhang, Z. Tang, H. Peng, X. Zhu, B. Liu, Y. Yang, Z. Zhang, Z. Xu, H. Zhang, L. Zhu, R. Wang, H. Yu, J. Li, and P. Di, “Code Graph Model: A graph-integrated large language model for repository-level software engineering tasks,” in Proc. NeurIPS , 2025. [16] S. Yao et al., “ReAct: Synergizing reasoning and acting in language models,” in Proc. ICLR , 2023. [17] N. Shinn et al., “Reflexion: Language agents with verbal reinforcement learning,” in Proc. NeurIPS , 2023. [18] C. S. Xia and L. Zhang, “Automated program repair in the era of large pre-trained language models,” in Proc. ICSE , 2023. [19] C. Le Goues, T. Nguyen, S. Forrest, and W. Weimer, “GenProg: A generic method for automatic software repair,” IEEE Trans. Softw. Eng. ,vol. 38, no. 1, 2012. [20] F. Zhang et al., “RepoCoder: Repository-level code completion through iterative retrieval and generation,” in Proc. EMNLP , 2023. [21] S. Lu et al., “ReACC: A retrieval-augmented code completion frame-work,” in Proc. ACL , 2022. [22] X. Deng et al., “SWE-Bench Pro: Can AI agents solve long-horizon software engineering tasks?” in Proc. ICML , 2026; arXiv:2509.16941. [23] GLM-5 Team, “GLM-5: From vibe coding to agentic engineering,” arXiv:2602.15763, 2026; Z.ai, “GLM-5.1: Towards long-horizon tasks,” Apr. 2026. [Online]. Available: https://z.ai/blog/glm-5.1 [24] Anthropic, “Create custom subagents,” Claude Code documentation. [Online]. Available: https://docs.anthropic.com/en/docs/claude-code/ sub-agents (accessed Nov. 2, 2026)
